@@ -1,0 +1,4 @@
+-r requirements.txt
+pyinstaller>=6.3
+pytest>=8
+pillow>=10

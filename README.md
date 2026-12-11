@@ -1,0 +1,138 @@
+<p align="center"><img src="docs/logo.png" width="96" alt="DriveShift logo"></p>
+
+<h1 align="center">DriveShift</h1>
+
+<p align="center"><b>Keep your Windows system drive healthy.</b><br>
+Move heavy developer and tool folders to another drive and leave a junction behind, so every program keeps working.</p>
+
+---
+
+Package caches, SDKs, emulator images and shader caches quietly fill up `C:`. Most tools have no "move my
+data" button, and moving folders by hand breaks things. DriveShift finds those folders, moves them to a
+bigger drive, and puts a **directory junction** at the original path. Programs still open
+`C:\Users\you\.gradle` and land on `D:\DriveShift\C\Users\you\.gradle` without noticing.
+
+![DriveShift scan page](docs/screenshot-scan.png)
+
+## Features
+
+- **Scan.** Measures every drive and finds 50+ known space hogs: Unreal Engine Zen/DDC, npm/pnpm/Yarn/Bun,
+  pip/uv/Poetry/Conda, Python installs, Hugging Face/Ollama models, Flutter Pub cache and `.dartServer`,
+  Gradle/Maven/Android SDK/AVDs, NuGet, Go, Cargo/rustup, VS Code/Cursor extensions, Playwright/Puppeteer/Cypress
+  browsers, Docker/WSL disks, NVIDIA/AMD/DirectX shader caches, Temp and more. You can also add any folder.
+- **Move and link.** robocopy copies the folder (links inside it stay links). The copy is verified file by file,
+  then a junction is created (or a symbolic link when the target is a network drive). The original is deleted
+  only after all of that succeeds. You get live progress, speed and time left, and you can cancel at any time.
+- **Rollback.** A failure or cancel before the final step puts everything back exactly as it was.
+- **Safety checks.** Before anything changes, DriveShift checks free space on the target (with a margin), that the
+  folder is not already a link, that related programs are closed (for example UnrealEditor, zenserver, java,
+  node), and that no files are open. Windows, Program Files, the user profile root and other system paths are
+  refused. Risky locations such as ProgramData, OneDrive and Store app data get a warning.
+- **Undo.** Any move can be undone: the data is copied back, verified, and the link removed.
+- **Verify and repair.** The Links page checks every relocation and repairs the usual problems: a missing link,
+  a folder a program recreated (its contents are merged back), a link pointing to the wrong place, or a dangling
+  link. It can also search any folder for broken links.
+- **History.** Every operation is logged (`%LOCALAPPDATA%\DriveShift\history.jsonl`).
+- **Optional cleaning.** Caches that programs rebuild by themselves can be emptied. This is never the default:
+  you get a clear warning and must tick a confirmation box.
+- **Elevation only when needed.** DriveShift runs as a normal user. If one operation needs admin rights (for
+  example a ProgramData folder), only that operation runs in an elevated helper after the UAC prompt, and progress
+  still shows live.
+- **Modern UI.** Sidebar navigation, cards, progress bars, and dark and light themes.
+- **Data-driven catalog.** Adding a program means adding a few lines of JSON. No code needed.
+
+## Download and run
+
+Grab `DriveShift.exe` from the releases page and run it. It is a single portable file and needs no Python or
+installer. Windows 10 (1709+) or 11 is required.
+
+> Close the programs that use a folder before moving it. DriveShift checks this, but it can only see processes,
+> not background services you might have configured yourself.
+
+## Run from source
+
+```powershell
+git clone <your fork url> DriveShift
+cd DriveShift
+python -m venv .venv
+.\.venv\Scripts\pip install -r requirements.txt
+$env:PYTHONPATH = "src"; .\.venv\Scripts\python -m driveshift
+```
+
+or simply `.\scripts\run.ps1`. Python 3.10+ is required.
+
+### Command line
+
+The same engine is available without the GUI:
+
+```powershell
+python -m driveshift scan                                   # sizes of known folders
+python -m driveshift move "C:\Users\me\.gradle" --to D:\DriveShift --process java
+python -m driveshift restore "C:\Users\me\.gradle"          # undo
+python -m driveshift verify                                 # check all links
+python -m driveshift history
+```
+
+## Build the .exe
+
+```powershell
+.\scripts\build.ps1          # creates .venv, installs dev deps, runs tests, builds dist\DriveShift.exe
+```
+
+The build uses PyInstaller with `DriveShift.spec` (one file, windowed, no UPX, no forced admin manifest).
+
+## How a move works
+
+1. **Checks:** protected path rules, link detection, free space (size + 2% + 1 GB), running processes, and an
+   open-file test (renaming the folder away and back fails if anything holds a handle in it).
+2. **Copy:** `robocopy /E /COPY:DAT /DCOPY:DAT /SJ /SL /MT` to the target. By default the target mirrors the
+   original path: `D:\DriveShift\C\Users\me\AppData\Local\npm-cache`.
+3. **Freeze:** the original is renamed to `<name>.driveshift-old-xxxx`. This fails if a program started
+   using it during the copy.
+4. **Catch up:** a second `robocopy /MIR` pass picks up anything that changed during the copy.
+5. **Verify:** every file's relative path, size and timestamp is compared. Links and empty folders are checked too.
+6. **Link:** a junction is created at the original path and read back.
+7. **Clean up:** only now is the renamed original deleted. Locked leftovers are reported, never forced.
+
+Any failure in steps 2–6 renames the original back and removes the partial copy.
+
+Deletion code never follows junctions or symlinks, so cleaning a cache can never reach into the folders a link
+points to.
+
+## Project layout
+
+```
+src/driveshift/
+  core/            engine, no Qt: safe to use from CLI and tests
+    catalog.py     loads data/catalog.json (+ user files in %LOCALAPPDATA%\DriveShift\catalog.d)
+    scanner.py     discovery and parallel size measurement
+    safety.py      pre-flight checks and protected-path rules
+    jobs.py        move / restore / repair / clean / batch, with rollback
+    robocopy.py    robocopy runner with per-file progress
+    links.py       junction & symlink helpers
+    fsutil.py      sizes, manifests (verification), link-safe deletion
+    verify.py      link health and repair suggestions
+    history.py     JSONL operation log
+    winapi.py      ctypes: drives, processes, elevation
+  ui/              PySide6 interface (pages, dialogs, theme, widgets, workers)
+  data/            catalog.json, catalog.schema.json, icon
+tests/             round-trip tests on throw-away folders
+scripts/           build.ps1, run.ps1, make_icon.py
+```
+
+## Contributing
+
+New catalog entries are the easiest and most useful contribution. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Limitations
+
+- Junctions need an NTFS (or ReFS) source volume and a local target drive. Network targets use symbolic links,
+  which need admin rights or Developer Mode.
+- Some programs resolve the link and remember the new path. That is harmless, but undoing the move then needs that
+  program's own settings changed back.
+- Docker Desktop and WSL have their own built-in "move" features, which are preferred. The catalog says so.
+- If the target drive is missing (for example an unplugged USB disk), programs see an error until it is back.
+
+## License
+
+[MIT](LICENSE)

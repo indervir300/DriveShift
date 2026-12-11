@@ -1,0 +1,550 @@
+{
+  "$schema": "./catalog.schema.json",
+  "version": 1,
+  "categories": {
+    "game-dev": "Game development",
+    "javascript": "JavaScript & web",
+    "python": "Python & AI",
+    "mobile": "Mobile & Flutter",
+    "jvm": "Java & Android",
+    "dotnet": ".NET",
+    "native": "Go, Rust & C++",
+    "editors": "Editors & IDEs",
+    "browsers-testing": "Browser automation",
+    "containers": "Containers & VMs",
+    "gpu": "GPU shader caches",
+    "system": "Temporary files"
+  },
+  "entries": [
+    {
+      "id": "unreal-zen",
+      "name": "Unreal Engine Zen storage",
+      "category": "game-dev",
+      "paths": ["%LOCALAPPDATA%\\UnrealEngine\\Common\\Zen"],
+      "processes": ["UnrealEditor*", "zenserver", "ShaderCompileWorker", "UnrealTraceServer", "EpicGamesLauncher", "UE4Editor*"],
+      "risk": "low",
+      "description": "Shared derived-data store used by UE 5.x. Grows to tens of GB.",
+      "clean": {"safe": true, "note": "Unreal rebuilds it; the next editor start compiles shaders again and is slow."}
+    },
+    {
+      "id": "unreal-ddc",
+      "name": "Unreal Engine DerivedDataCache",
+      "category": "game-dev",
+      "paths": ["%LOCALAPPDATA%\\UnrealEngine\\Common\\DerivedDataCache"],
+      "processes": ["UnrealEditor*", "zenserver", "ShaderCompileWorker", "UnrealTraceServer", "UE4Editor*"],
+      "risk": "low",
+      "description": "Local shared DDC (shaders, cooked textures).",
+      "clean": {"safe": true, "note": "Rebuilt automatically; first project open will be slow."}
+    },
+    {
+      "id": "epic-vault",
+      "name": "Epic Launcher vault cache",
+      "category": "game-dev",
+      "paths": ["%LOCALAPPDATA%\\EpicGamesLauncher\\Saved\\webcache*", "%PROGRAMDATA%\\Epic\\EpicGamesLauncher\\VaultCache"],
+      "processes": ["EpicGamesLauncher", "EpicWebHelper"],
+      "risk": "low",
+      "description": "Downloaded Fab/Marketplace packs and launcher web cache.",
+      "clean": {"safe": true, "note": "Packs will be downloaded again when you add them to a project."}
+    },
+    {
+      "id": "unity-cache",
+      "name": "Unity caches",
+      "category": "game-dev",
+      "paths": ["%LOCALAPPDATA%\\Unity\\cache", "%APPDATA%\\Unity\\Asset Store-5.x"],
+      "processes": ["Unity", "Unity Hub"],
+      "risk": "low",
+      "description": "Unity package cache and downloaded Asset Store packages.",
+      "clean": {"safe": true, "note": "Packages are downloaded again when needed."}
+    },
+    {
+      "id": "npm-cache",
+      "name": "npm cache",
+      "category": "javascript",
+      "paths": ["%LOCALAPPDATA%\\npm-cache"],
+      "processes": ["node", "npm"],
+      "risk": "low",
+      "description": "Content-addressed cache of every npm package you installed.",
+      "clean": {"safe": true, "note": "Same as `npm cache clean --force`; packages download again."},
+      "tip": "Alternative: npm config set cache D:\\DevCache\\npm-cache"
+    },
+    {
+      "id": "npm-global",
+      "name": "npm global packages",
+      "category": "javascript",
+      "paths": ["%APPDATA%\\npm"],
+      "processes": ["node"],
+      "risk": "medium",
+      "description": "Globally installed npm CLIs (npm i -g)."
+    },
+    {
+      "id": "pnpm-store",
+      "name": "pnpm store",
+      "category": "javascript",
+      "paths": ["%LOCALAPPDATA%\\pnpm\\store", "%LOCALAPPDATA%\\pnpm-cache"],
+      "processes": ["node", "pnpm"],
+      "risk": "medium",
+      "description": "pnpm's global content-addressable store. Projects hard-link into it, so keep it on the same drive as your projects.",
+      "clean": {"safe": false, "note": "Use `pnpm store prune` instead."}
+    },
+    {
+      "id": "yarn-cache",
+      "name": "Yarn cache",
+      "category": "javascript",
+      "paths": ["%LOCALAPPDATA%\\Yarn\\Cache", "%LOCALAPPDATA%\\Yarn\\Berry"],
+      "processes": ["node", "yarn"],
+      "risk": "low",
+      "description": "Yarn v1 and Berry download caches.",
+      "clean": {"safe": true, "note": "Same as `yarn cache clean`."}
+    },
+    {
+      "id": "bun-cache",
+      "name": "Bun install cache",
+      "category": "javascript",
+      "paths": ["%USERPROFILE%\\.bun\\install\\cache"],
+      "processes": ["bun"],
+      "risk": "low",
+      "description": "Bun's global package cache.",
+      "clean": {"safe": true, "note": "Packages download again."}
+    },
+    {
+      "id": "deno-cache",
+      "name": "Deno cache",
+      "category": "javascript",
+      "paths": ["%LOCALAPPDATA%\\deno"],
+      "processes": ["deno"],
+      "risk": "low",
+      "description": "Remote modules and compiled code cached by Deno.",
+      "clean": {"safe": true, "note": "Modules download again."}
+    },
+    {
+      "id": "electron-cache",
+      "name": "Electron download cache",
+      "category": "javascript",
+      "paths": ["%LOCALAPPDATA%\\electron\\Cache", "%LOCALAPPDATA%\\electron-builder\\Cache"],
+      "processes": ["electron"],
+      "risk": "low",
+      "description": "Electron binaries downloaded by electron / electron-builder.",
+      "clean": {"safe": true, "note": "Downloaded again on next build."}
+    },
+    {
+      "id": "pip-cache",
+      "name": "pip cache",
+      "category": "python",
+      "paths": ["%LOCALAPPDATA%\\pip\\cache"],
+      "processes": ["pip", "pip3"],
+      "risk": "low",
+      "description": "Wheels and HTTP responses cached by pip.",
+      "clean": {"safe": true, "note": "Same as `pip cache purge`."}
+    },
+    {
+      "id": "uv-cache",
+      "name": "uv cache",
+      "category": "python",
+      "paths": ["%LOCALAPPDATA%\\uv\\cache"],
+      "processes": ["uv", "uvx"],
+      "risk": "low",
+      "description": "uv's package cache. uv hard-links from it, so it is fastest on the same drive as your projects.",
+      "clean": {"safe": true, "note": "Same as `uv cache clean`."}
+    },
+    {
+      "id": "uv-python",
+      "name": "uv-managed Pythons",
+      "category": "python",
+      "paths": ["%APPDATA%\\uv\\python"],
+      "processes": ["uv", "python*"],
+      "risk": "medium",
+      "description": "Python interpreters installed with `uv python install`."
+    },
+    {
+      "id": "poetry-cache",
+      "name": "Poetry cache",
+      "category": "python",
+      "paths": ["%LOCALAPPDATA%\\pypoetry\\Cache"],
+      "processes": ["poetry"],
+      "risk": "low",
+      "description": "Poetry package cache and virtualenvs.",
+      "clean": {"safe": false, "note": "Contains Poetry's virtual environments; use `poetry cache clear`."}
+    },
+    {
+      "id": "python-installs",
+      "name": "Python installations",
+      "category": "python",
+      "paths": ["%LOCALAPPDATA%\\Programs\\Python"],
+      "processes": ["python*", "pythonw*", "py", "pip*"],
+      "risk": "medium",
+      "description": "Per-user Python installs from python.org. The installer's registry entries keep working through the link."
+    },
+    {
+      "id": "conda",
+      "name": "Conda / Miniconda / Anaconda",
+      "category": "python",
+      "paths": ["%USERPROFILE%\\miniconda3", "%USERPROFILE%\\anaconda3", "%USERPROFILE%\\.conda"],
+      "processes": ["python*", "conda", "anaconda*"],
+      "risk": "medium",
+      "description": "Conda base install, environments and package cache."
+    },
+    {
+      "id": "huggingface",
+      "name": "Hugging Face cache",
+      "category": "python",
+      "paths": ["%USERPROFILE%\\.cache\\huggingface"],
+      "processes": ["python*"],
+      "risk": "low",
+      "description": "Downloaded models and datasets.",
+      "clean": {"safe": true, "note": "Models are downloaded again when used."}
+    },
+    {
+      "id": "torch-cache",
+      "name": "PyTorch hub cache",
+      "category": "python",
+      "paths": ["%USERPROFILE%\\.cache\\torch"],
+      "processes": ["python*"],
+      "risk": "low",
+      "description": "Weights downloaded by torch.hub / torchvision.",
+      "clean": {"safe": true, "note": "Downloaded again when used."}
+    },
+    {
+      "id": "ollama-models",
+      "name": "Ollama models",
+      "category": "python",
+      "paths": ["%USERPROFILE%\\.ollama\\models"],
+      "processes": ["ollama", "ollama app"],
+      "risk": "low",
+      "description": "Local LLM weights pulled by Ollama.",
+      "tip": "Alternative: set the OLLAMA_MODELS environment variable."
+    },
+    {
+      "id": "lmstudio",
+      "name": "LM Studio models",
+      "category": "python",
+      "paths": ["%USERPROFILE%\\.lmstudio\\models", "%USERPROFILE%\\.cache\\lm-studio"],
+      "processes": ["LM Studio", "lms"],
+      "risk": "low",
+      "description": "Local models downloaded by LM Studio."
+    },
+    {
+      "id": "pub-cache",
+      "name": "Dart / Flutter Pub cache",
+      "category": "mobile",
+      "paths": ["%LOCALAPPDATA%\\Pub\\Cache"],
+      "processes": ["dart", "flutter", "dartaotruntime"],
+      "risk": "low",
+      "description": "Packages fetched with `flutter pub get` / `dart pub get`.",
+      "clean": {"safe": true, "note": "Same as `dart pub cache clean`; run pub get again afterwards."},
+      "tip": "Alternative: set the PUB_CACHE environment variable."
+    },
+    {
+      "id": "dart-server",
+      "name": "Dart analysis server cache",
+      "category": "mobile",
+      "paths": ["%LOCALAPPDATA%\\.dartServer", "%USERPROFILE%\\.dartServer", "%APPDATA%\\.dartServer"],
+      "processes": ["dart", "dartaotruntime", "Code", "studio64"],
+      "risk": "low",
+      "description": "Analysis cache of the Dart language server.",
+      "clean": {"safe": true, "note": "Rebuilt by the analyzer."}
+    },
+    {
+      "id": "gradle",
+      "name": "Gradle home",
+      "category": "jvm",
+      "paths": ["%USERPROFILE%\\.gradle"],
+      "processes": ["java", "javaw", "studio64", "idea64", "gradle*"],
+      "risk": "low",
+      "description": "Gradle wrapper distributions, dependency and build caches.",
+      "tip": "Stop daemons first: gradlew --stop. Alternative: GRADLE_USER_HOME."
+    },
+    {
+      "id": "gradle-caches",
+      "name": "Gradle caches only",
+      "category": "jvm",
+      "paths": ["%USERPROFILE%\\.gradle\\caches"],
+      "processes": ["java", "javaw", "studio64", "idea64"],
+      "risk": "low",
+      "move": false,
+      "description": "Dependency and transform caches inside the Gradle home.",
+      "clean": {"safe": true, "note": "Dependencies are downloaded again on the next build."}
+    },
+    {
+      "id": "maven",
+      "name": "Maven repository",
+      "category": "jvm",
+      "paths": ["%USERPROFILE%\\.m2\\repository"],
+      "processes": ["java", "javaw", "mvn", "idea64"],
+      "risk": "low",
+      "description": "Local Maven repository.",
+      "clean": {"safe": true, "note": "Artifacts download again (locally installed SNAPSHOTs are lost)."}
+    },
+    {
+      "id": "android-sdk",
+      "name": "Android SDK",
+      "category": "jvm",
+      "paths": ["%LOCALAPPDATA%\\Android\\Sdk"],
+      "processes": ["adb", "emulator*", "qemu-system*", "studio64", "java"],
+      "risk": "medium",
+      "description": "Platforms, build-tools, NDKs and system images."
+    },
+    {
+      "id": "android-avd",
+      "name": "Android emulators (AVD)",
+      "category": "jvm",
+      "paths": ["%USERPROFILE%\\.android\\avd"],
+      "processes": ["emulator*", "qemu-system*", "studio64"],
+      "risk": "low",
+      "description": "Virtual device disks. Each emulator can use several GB."
+    },
+    {
+      "id": "android-studio-cache",
+      "name": "Android Studio caches",
+      "category": "jvm",
+      "paths": ["%LOCALAPPDATA%\\Google\\AndroidStudio*"],
+      "processes": ["studio64", "java"],
+      "risk": "low",
+      "description": "Indexes, logs and caches of Android Studio versions."
+    },
+    {
+      "id": "jetbrains",
+      "name": "JetBrains IDE caches",
+      "category": "editors",
+      "paths": ["%LOCALAPPDATA%\\JetBrains"],
+      "processes": ["idea64", "pycharm64", "webstorm64", "rider64", "clion64", "goland64", "rustrover64", "studio64"],
+      "risk": "low",
+      "description": "Indexes and caches of IntelliJ-based IDEs."
+    },
+    {
+      "id": "nuget-packages",
+      "name": "NuGet packages",
+      "category": "dotnet",
+      "paths": ["%USERPROFILE%\\.nuget\\packages"],
+      "processes": ["dotnet", "devenv", "MSBuild", "rider64", "VBCSCompiler"],
+      "risk": "low",
+      "description": "Global NuGet packages folder.",
+      "clean": {"safe": true, "note": "Same as `dotnet nuget locals global-packages --clear`; run restore again."},
+      "tip": "Alternative: NUGET_PACKAGES environment variable."
+    },
+    {
+      "id": "nuget-http",
+      "name": "NuGet HTTP cache",
+      "category": "dotnet",
+      "paths": ["%LOCALAPPDATA%\\NuGet\\v3-cache", "%LOCALAPPDATA%\\NuGet\\plugins-cache"],
+      "processes": ["dotnet", "devenv", "MSBuild"],
+      "risk": "low",
+      "description": "Downloaded .nupkg HTTP responses.",
+      "clean": {"safe": true, "note": "Same as `dotnet nuget locals http-cache --clear`."}
+    },
+    {
+      "id": "go-build",
+      "name": "Go build cache",
+      "category": "native",
+      "paths": ["%LOCALAPPDATA%\\go-build"],
+      "processes": ["go", "gopls"],
+      "risk": "low",
+      "description": "Compiled package cache (GOCACHE).",
+      "clean": {"safe": true, "note": "Same as `go clean -cache`."}
+    },
+    {
+      "id": "go-mod",
+      "name": "Go module cache",
+      "category": "native",
+      "paths": ["%USERPROFILE%\\go\\pkg\\mod"],
+      "processes": ["go", "gopls"],
+      "risk": "low",
+      "description": "Downloaded Go modules (GOMODCACHE). Files are read-only by design.",
+      "clean": {"safe": true, "note": "Same as `go clean -modcache`."}
+    },
+    {
+      "id": "cargo",
+      "name": "Cargo home",
+      "category": "native",
+      "paths": ["%USERPROFILE%\\.cargo"],
+      "processes": ["cargo", "rustc", "rust-analyzer"],
+      "risk": "medium",
+      "description": "Cargo registry, git checkouts and installed binaries. ~/.cargo/bin is on PATH and keeps working through the link."
+    },
+    {
+      "id": "rustup",
+      "name": "rustup toolchains",
+      "category": "native",
+      "paths": ["%USERPROFILE%\\.rustup"],
+      "processes": ["cargo", "rustc", "rustup", "rust-analyzer"],
+      "risk": "medium",
+      "description": "Installed Rust toolchains and components."
+    },
+    {
+      "id": "vcpkg-cache",
+      "name": "vcpkg binary cache",
+      "category": "native",
+      "paths": ["%LOCALAPPDATA%\\vcpkg\\archives"],
+      "processes": ["vcpkg", "cmake"],
+      "risk": "low",
+      "description": "Prebuilt package archives.",
+      "clean": {"safe": true, "note": "Packages rebuild from source when needed."}
+    },
+    {
+      "id": "vscode-extensions",
+      "name": "VS Code extensions",
+      "category": "editors",
+      "paths": ["%USERPROFILE%\\.vscode\\extensions"],
+      "processes": ["Code"],
+      "risk": "low",
+      "description": "Installed Visual Studio Code extensions."
+    },
+    {
+      "id": "vscode-cache",
+      "name": "VS Code caches",
+      "category": "editors",
+      "paths": ["%APPDATA%\\Code\\Cache", "%APPDATA%\\Code\\CachedData", "%APPDATA%\\Code\\CachedExtensionVSIXs"],
+      "processes": ["Code"],
+      "risk": "low",
+      "move": false,
+      "description": "Chromium and extension download caches of VS Code.",
+      "clean": {"safe": true, "note": "VS Code rebuilds these; close it first."}
+    },
+    {
+      "id": "cursor-extensions",
+      "name": "Cursor extensions",
+      "category": "editors",
+      "paths": ["%USERPROFILE%\\.cursor\\extensions"],
+      "processes": ["Cursor"],
+      "risk": "low",
+      "description": "Installed Cursor editor extensions."
+    },
+    {
+      "id": "playwright",
+      "name": "Playwright browsers",
+      "category": "browsers-testing",
+      "paths": ["%LOCALAPPDATA%\\ms-playwright"],
+      "processes": ["node", "chrome", "msedge", "firefox", "python*"],
+      "risk": "low",
+      "description": "Browser builds downloaded by `playwright install`.",
+      "clean": {"safe": true, "note": "Run `playwright install` again afterwards."},
+      "tip": "Alternative: PLAYWRIGHT_BROWSERS_PATH environment variable."
+    },
+    {
+      "id": "puppeteer",
+      "name": "Puppeteer browsers",
+      "category": "browsers-testing",
+      "paths": ["%USERPROFILE%\\.cache\\puppeteer"],
+      "processes": ["node", "chrome"],
+      "risk": "low",
+      "description": "Chrome builds downloaded by Puppeteer.",
+      "clean": {"safe": true, "note": "Downloaded again on next install."}
+    },
+    {
+      "id": "cypress",
+      "name": "Cypress binaries",
+      "category": "browsers-testing",
+      "paths": ["%LOCALAPPDATA%\\Cypress\\Cache"],
+      "processes": ["Cypress", "node"],
+      "risk": "low",
+      "description": "Cypress app binaries.",
+      "clean": {"safe": true, "note": "Same as `cypress cache clear`."}
+    },
+    {
+      "id": "docker-wsl",
+      "name": "Docker Desktop data (WSL)",
+      "category": "containers",
+      "paths": ["%LOCALAPPDATA%\\Docker\\wsl"],
+      "processes": ["Docker Desktop", "com.docker.backend", "com.docker.build", "vmmem*", "wsl", "wslservice", "wslhost"],
+      "risk": "high",
+      "description": "Docker images and containers stored in a WSL virtual disk (ext4.vhdx).",
+      "tip": "Preferred: Docker Desktop > Settings > Resources > Disk image location. Quit Docker and run `wsl --shutdown` before moving."
+    },
+    {
+      "id": "wsl-distros",
+      "name": "WSL distributions",
+      "category": "containers",
+      "paths": ["%LOCALAPPDATA%\\Packages\\CanonicalGroupLimited.*\\LocalState", "%LOCALAPPDATA%\\Packages\\TheDebianProject.*\\LocalState", "%LOCALAPPDATA%\\wsl"],
+      "processes": ["vmmem*", "wsl", "wslservice", "wslhost"],
+      "risk": "high",
+      "description": "Virtual disks (ext4.vhdx) of installed Linux distributions.",
+      "tip": "Preferred: `wsl --shutdown` then `wsl --manage <distro> --move D:\\WSL\\<distro>`."
+    },
+    {
+      "id": "nvidia-dxcache",
+      "name": "NVIDIA DirectX shader cache",
+      "category": "gpu",
+      "paths": ["%LOCALAPPDATA%\\NVIDIA\\DXCache"],
+      "processes": [],
+      "risk": "low",
+      "description": "Compiled DirectX shaders. Games stutter briefly while it refills.",
+      "clean": {"safe": true, "note": "Rebuilt while you play; expect shader stutter at first."}
+    },
+    {
+      "id": "nvidia-glcache",
+      "name": "NVIDIA OpenGL/Vulkan shader cache",
+      "category": "gpu",
+      "paths": ["%LOCALAPPDATA%\\NVIDIA\\GLCache", "%LOCALAPPDATA%\\NVIDIA Corporation\\NV_Cache"],
+      "processes": [],
+      "risk": "low",
+      "description": "Compiled OpenGL / Vulkan / compute shaders.",
+      "clean": {"safe": true, "note": "Rebuilt while you play."}
+    },
+    {
+      "id": "nvidia-programdata",
+      "name": "NVIDIA system shader cache",
+      "category": "gpu",
+      "paths": ["%PROGRAMDATA%\\NVIDIA Corporation\\NV_Cache"],
+      "processes": [],
+      "risk": "medium",
+      "admin": true,
+      "move": false,
+      "description": "Machine-wide NVIDIA cache (needs administrator rights).",
+      "clean": {"safe": true, "note": "Rebuilt automatically."}
+    },
+    {
+      "id": "d3dscache",
+      "name": "DirectX shader cache (Windows)",
+      "category": "gpu",
+      "paths": ["%LOCALAPPDATA%\\D3DSCache"],
+      "processes": [],
+      "risk": "low",
+      "move": false,
+      "description": "Windows' own Direct3D shader cache.",
+      "clean": {"safe": true, "note": "Rebuilt automatically."}
+    },
+    {
+      "id": "amd-cache",
+      "name": "AMD shader cache",
+      "category": "gpu",
+      "paths": ["%LOCALAPPDATA%\\AMD\\DxCache", "%LOCALAPPDATA%\\AMD\\DxcCache", "%LOCALAPPDATA%\\AMD\\VkCache"],
+      "processes": [],
+      "risk": "low",
+      "description": "Compiled shaders of AMD drivers.",
+      "clean": {"safe": true, "note": "Rebuilt while you play."}
+    },
+    {
+      "id": "user-temp",
+      "name": "User temporary files",
+      "category": "system",
+      "paths": ["%TEMP%"],
+      "processes": [],
+      "risk": "medium",
+      "move": false,
+      "description": "Your Temp folder. Do not relocate it with a link; clean it instead (files in use are skipped).",
+      "clean": {"safe": true, "note": "Files that are in use are skipped. Installers that are running may fail."}
+    },
+    {
+      "id": "crash-dumps",
+      "name": "Crash dumps",
+      "category": "system",
+      "paths": ["%LOCALAPPDATA%\\CrashDumps"],
+      "processes": [],
+      "risk": "low",
+      "move": false,
+      "description": "Memory dumps written when applications crash.",
+      "clean": {"safe": true, "note": "Only needed if you plan to debug a crash."}
+    },
+    {
+      "id": "windows-update-download",
+      "name": "Windows Update downloads",
+      "category": "system",
+      "paths": ["%SystemRoot%\\SoftwareDistribution\\Download"],
+      "processes": [],
+      "risk": "medium",
+      "admin": true,
+      "move": false,
+      "description": "Already-installed update packages. Needs administrator rights.",
+      "clean": {"safe": true, "note": "Windows downloads anything it still needs again. Files in use are skipped."}
+    }
+  ]
+}

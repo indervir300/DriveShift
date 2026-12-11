@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DriveShift catalog",
+  "type": "object",
+  "required": ["entries"],
+  "properties": {
+    "version": {"type": "integer"},
+    "categories": {
+      "type": "object",
+      "description": "Category key -> display name.",
+      "additionalProperties": {"type": "string"}
+    },
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "category", "paths"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$", "description": "Unique, stable id."},
+          "name": {"type": "string"},
+          "category": {"type": "string", "description": "A key of 'categories'."},
+          "paths": {
+            "type": "array", "minItems": 1, "items": {"type": "string"},
+            "description": "Folders. %ENVVAR% references and * ? wildcards are expanded."
+          },
+          "processes": {
+            "type": "array", "items": {"type": "string"},
+            "description": "Executable names without .exe (wildcards allowed) that must be closed first."
+          },
+          "risk": {"enum": ["low", "medium", "high"]},
+          "description": {"type": "string"},
+          "tip": {"type": "string", "description": "An alternative such as an environment variable."},
+          "move": {"type": "boolean", "default": true, "description": "false = clean only, never relocate."},
+          "admin": {"type": "boolean", "default": false, "description": "Needs administrator rights."},
+          "clean": {
+            "type": "object",
+            "required": ["safe"],
+            "additionalProperties": false,
+            "properties": {
+              "safe": {"type": "boolean", "description": "true only if the program rebuilds/redownloads it."},
+              "note": {"type": "string", "description": "What happens after cleaning."}
+            }
+          }
+        }
+      }
+    }
+  }
+}

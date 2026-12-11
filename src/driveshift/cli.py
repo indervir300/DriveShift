@@ -1,0 +1,152 @@
+"""Command-line interface. Run ``driveshift --help``.
+
+Without a sub-command the GUI starts. The hidden ``--job FILE`` option is
+used by the GUI to run one operation in an elevated helper process.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+
+from . import __version__
+
+
+def _ensure_console() -> None:
+    """The packaged app is a windowed program; for CLI commands write to the
+    console it was started from (or to a log file when there is none)."""
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    stream = None
+    if sys.platform == "win32":
+        import ctypes
+
+        if ctypes.windll.kernel32.AttachConsole(-1):  # ATTACH_PARENT_PROCESS
+            try:
+                stream = open("CONOUT$", "w", encoding="utf-8", errors="replace")
+                stream.write("\n")
+            except OSError:
+                stream = None
+    if stream is None:
+        from .core.appdata import data_dir
+
+        stream = open(os.path.join(data_dir(), "cli-output.log"), "a", encoding="utf-8")
+    sys.stdout = sys.stdout or stream
+    sys.stderr = sys.stderr or stream
+
+
+def _cmd_scan(args) -> int:
+    from .core import scanner
+    from .core.catalog import load_catalog
+    from .core.fsutil import human_size
+    from .core.winapi import list_drives
+
+    for d in list_drives():
+        print(f"{d.letter} {d.label or '':<14} {d.filesystem:<6} {human_size(d.free):>10} free of {human_size(d.total)}")
+    items = scanner.discover(load_catalog())
+    scanner.measure(items)
+    items.sort(key=lambda i: i.size, reverse=True)
+    print()
+    for it in items:
+        extra = f" -> {it.link_target}" if it.link_target else ""
+        print(f"{human_size(it.size):>10}  {it.status:<10} {it.name:<36} {it.path}{extra}")
+    print(f"\nOn system drive: {human_size(sum(i.size for i in items if i.status == scanner.ON_SYSTEM))}")
+    return 0
+
+
+def _settings():
+    from .core.appdata import Settings
+
+    return Settings.load()
+
+
+def _cmd_move(args) -> int:
+    from .core import jobs
+
+    root = args.to or _settings().target_root
+    if not root:
+        print("No target given (--to D:\\DriveShift) and no default target drive found.")
+        return 2
+    source = os.path.abspath(args.source)
+    target = args.target or jobs.default_target_for(source, root)
+    spec = {"kind": "move", "source": source, "target": target, "processes": args.process or [],
+            "threads": args.threads}
+    print(f"Moving {source} -> {target}")
+    result = jobs.run_job(spec, jobs.Reporter())
+    print(result["message"])
+    return 0 if result["status"] in ("ok", "partial") else 1
+
+
+def _cmd_restore(args) -> int:
+    from .core import history, jobs, links
+
+    source = os.path.abspath(args.source)
+    target = links.link_target(source)
+    if not target:
+        rec = [h for h in history.active_moves() if os.path.normcase(h.source) == os.path.normcase(source)]
+        target = rec[-1].target if rec else None
+    if not target:
+        print("This path is not a link and no relocation is recorded for it.")
+        return 2
+    result = jobs.run_job({"kind": "restore", "source": source, "target": target,
+                           "processes": args.process or []}, jobs.Reporter())
+    print(result["message"])
+    return 0 if result["status"] in ("ok", "partial") else 1
+
+
+def _cmd_verify(args) -> int:
+    from .core import verify
+
+    bad = 0
+    for st in verify.verify_all():
+        flag = "OK " if st.state == verify.HEALTHY else "!! "
+        bad += st.state != verify.HEALTHY
+        print(f"{flag}{st.source} -> {st.target}: {st.description}")
+    return 1 if bad else 0
+
+
+def _cmd_history(args) -> int:
+    from .core import history
+    from .core.fsutil import human_size
+
+    for h in history.load()[-args.limit:]:
+        print(f"{h.when}  {h.op:<8} {h.status:<10} {human_size(h.bytes):>10}  {h.source}  {h.message}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    parser = argparse.ArgumentParser(prog="driveshift", description="Move heavy folders off your system drive "
+                                     "and leave a junction behind.")
+    parser.add_argument("--version", action="version", version=f"DriveShift {__version__}")
+    parser.add_argument("--job", help=argparse.SUPPRESS)
+    sub = parser.add_subparsers(dest="cmd")
+    sub.add_parser("gui", help="start the graphical app (default)")
+    sub.add_parser("scan", help="list known heavy folders and their sizes")
+    p = sub.add_parser("move", help="move a folder and link it")
+    p.add_argument("source")
+    p.add_argument("--to", help="target root folder, e.g. D:\\DriveShift")
+    p.add_argument("--target", help="exact target folder (default: mirrored path under --to)")
+    p.add_argument("--process", action="append", help="process name that must not be running (repeatable)")
+    p.add_argument("--threads", type=int, default=8)
+    p = sub.add_parser("restore", help="move a relocated folder back and remove the link")
+    p.add_argument("source")
+    p.add_argument("--process", action="append")
+    sub.add_parser("verify", help="check all relocations")
+    p = sub.add_parser("history", help="show the operation log")
+    p.add_argument("--limit", type=int, default=50)
+    args = parser.parse_args(argv)
+
+    if args.job:
+        from .core.jobs import run_job_file
+
+        return run_job_file(args.job)
+    handlers = {"scan": _cmd_scan, "move": _cmd_move, "restore": _cmd_restore,
+                "verify": _cmd_verify, "history": _cmd_history}
+    if args.cmd in handlers:
+        _ensure_console()
+        return handlers[args.cmd](args)
+    from .ui.app import run_gui
+
+    return run_gui()
