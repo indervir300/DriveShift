@@ -255,6 +255,101 @@ Status: ✅ done · ★ next (highest value) · ○ later
 - ○ **Performance.** Lazy page creation, a shared background job queue, cancellable everything.
 - ○ **Notifications.** Native Windows toasts (WinRT) instead of tray balloons.
 
+## 8. Unique ideas (no existing tool does these together)
+
+**Understanding the PC**
+
+- ★ **"Explain my PC" story.** One page that reads like a doctor's report, written from real data:
+  "C: lost 42 GB this month: 18 GB Unreal DDC, 9 GB Windows Update, 6 GB Chrome. Two programs started watching the
+  microphone since your last check. Your page file is too small for the RAM you use." Each sentence links to the
+  page that fixes it.
+- ★ **Uninstall forensics.** Pick any program, installed or already removed, and see *everything* it left:
+  folders, registry keys, services, tasks, drivers, firewall rules, file associations, context-menu entries,
+  startup items, certificates and caches. Remove the leftovers with one backup. This works even for programs
+  uninstalled years ago, rebuilt from Amcache, Shimcache, the Uninstall key history and orphaned folders.
+- ★ **Program passport.** One card per program that joins every scattered fact:
+  - size on disk, including caches in four different AppData folders
+  - when it was installed and last run
+  - how often it starts
+  - which sensors it used, which servers it talks to and how much data it sends
+  - which startup hooks it added, whether it is signed, and its publisher
+  Windows has all of this, spread over 15 places.
+- ○ **Time machine for system state.** A daily tiny snapshot (autoruns, services, drivers, extensions, certificates,
+  firewall rules, PATH, hosts, proxy, sizes). A slider shows the PC on any past day; "diff with last Monday" shows
+  what changed and who changed it.
+- ○ **"Why is my PC slow right now?" button.** In 5 seconds it checks:
+  - CPU, disk queue, memory commit, page faults
+  - thermal throttling, a pending Windows Update, antivirus scanning, the Search indexer
+  - who holds the disk
+  The answer comes in one sentence with the culprit's name.
+- ○ **Boot-time movie.** A timeline of the last boot from ETW/Event Log data: which drivers, services and startup
+  apps took how long. Shows the 3 items worth disabling, each with an estimated time saving.
+
+**Storage intelligence**
+
+- ★ **Predictive space forecast.** From the snapshots: "At this rate C: is full on 3 January. The fastest
+  growers are the Unreal Zen cache (+1.2 GB/day) and Steam downloads." With one-click rules to prevent it.
+- ★ **Project-aware cleaning for developers.** Detect project types (Unreal, Unity, Node, Python, Rust, .NET,
+  Android, Flutter) and know exactly which folders are regenerable for each. Show "you can get 63 GB back from
+  projects you haven't opened since summer" without touching any source file.
+- ○ **Content-aware similar media.** Near-duplicate photos (perceptual hash), the same video in different
+  resolutions, burst shots. Keep the best one and send the rest to the Recycle Bin.
+- ○ **Cold storage tiering.** Files untouched for a year move to a slower or external drive automatically and
+  leave a link, like enterprise HSM but for a home PC. A file comes back to fast storage when it is opened again.
+- ○ **Move-with-the-app intelligence.** Before moving an app's data, DriveShift reads how that app finds the
+  data: environment variable, config file or registry. It chooses the cleanest method (change the setting rather
+  than add a link) and documents what it did.
+- ○ **Space "budget" per folder.** "The Downloads folder should never pass 20 GB." When it does, the tray shows
+  which files to sort, oldest and biggest first.
+- ○ **Drive swap wizard.** Moving to a new SSD: plan which folders go where, check link targets, update
+  every junction when the drive letter changes, and verify everything after the swap.
+
+**Security and privacy that is truly hidden**
+
+- ★ **"Who touched my files?"** Watch chosen folders (Documents, Desktop, a project). Log which *program* read
+  or changed files there, using ETW file I/O or USN plus process attribution. This reveals background sync
+  clients, indexers, telemetry and ransomware-like bulk renames. It could also offer a ransomware early warning:
+  an alert when a process rewrites hundreds of files per minute.
+- ★ **Silent-exfiltration detector.** Compare each program's upload volume (SRUM) against what it is expected
+  to do. Flag "a PDF reader uploaded 400 MB this week" or "an unknown process uploads every night at 3 AM".
+- ○ **Sensor heat map.** A calendar view of camera and microphone use: when, which app and for how long. Spot
+  sessions you didn't start, for example the microphone on at 2 AM.
+- ○ **Phantom app finder.** Programs that run but have no window, no tray icon and no Start menu entry, yet
+  keep network connections or start at boot. These are invisible to normal users by design.
+- ○ **Persistence score per program.** How many ways each program makes sure it keeps running: Run key plus
+  service plus task plus watchdog process plus updater. Aggressive self-reinstalling software gets
+  exposed.
+- ○ **Consent gap report.** For each app: what it *can* access (permissions, extensions, sensors, admin rights)
+  against what it actually *used* in the last 90 days. Suggest taking away what is never used.
+- ○ **Canary files (honeytokens).** Plant harmless decoy files ("passwords.xlsx") in Documents and alert when
+  any process opens them. This detects snooping software and people.
+- ○ **Screenshot and screen-recording detection.** Log apps that captured the screen (graphics-capture consent
+  plus known capture APIs), and warn when an unknown app captures during banking sites.
+- ○ **Leaked-secrets timeline.** When the secrets scanner finds a key in shell history, show *when* it was typed
+  and which programs could have read that file since then.
+- ○ **Wipe-before-sell mode.** A guided checklist to clean a PC for resale or repair: sign-outs, BitLocker key
+  backup, browser data, Wi-Fi profiles, saved credentials, traces, free-space wipe. Each step is verified.
+
+**Gaming extras**
+
+- ○ **Per-game performance history.** Track game size, shader-cache rebuilds after driver updates, and crash
+  dumps per game over time ("Cyberpunk crashed 6 times since driver 581.xx").
+- ○ **Save-game portability.** Export the saves of every launcher in one archive to move to a new PC, with
+  a manifest that restores them to the right places.
+- ○ **Pre-launch cleanup profile.** Before a game starts: pause indexer, updates and cloud sync, close heavy
+  background apps, check free VRAM and RAM. Everything is restored afterwards.
+
+**Experience**
+
+- ○ **Natural-language search across everything.** "What grew last week?", "which apps used my mic?", "biggest
+  thing I can delete safely". The answers come from local data and a local parser; no cloud.
+- ○ **Weekly digest.** A Sunday notification: space change, new startup items, sensor use, new extensions, one
+  suggested action.
+- ○ **Family mode.** Read-only view for a second user, with alerts sent to the main user.
+- ○ **Multi-PC view.** Run on several home PCs and compare them on the LAN (local only, opt-in, paired by code).
+- ○ **Undo everything.** A single timeline of every change DriveShift ever made (moves, cleans, switches,
+  disabled entries) with undo per item, even months later.
+
 ---
 
 ## Technical notes for picking this up
