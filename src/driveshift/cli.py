@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import time
 
 from . import __version__
 
@@ -160,6 +161,48 @@ def _cmd_insights(args) -> int:
     return 0
 
 
+def _cmd_watchdog(args) -> int:
+    from .core import watchdog as w
+
+    r = w.full_report(lambda s: print("  " + s + "...", file=sys.stderr))
+    mark = {w.DANGER: "!!", w.WARN: " !", w.INFO: " i", w.OK: "  "}
+    print("\nCamera / microphone / location / screen (most recent first):")
+    for s in r.sensors:
+        for u in s.uses[:3]:
+            when = "IN USE NOW" if u.in_use else time.strftime("%Y-%m-%d %H:%M", time.localtime(u.last_start))
+            print(f"  {s.label:28} {when:16} {u.app}")
+    print("\nPrograms online:")
+    for n in r.network:
+        if n.remotes or n.level != w.OK:
+            print(f"{mark[n.level]} {n.name:28} {len(n.remotes):3} conn  ports {n.exposed_ports or '-'}")
+    groups = [("Starts automatically", [a for a in r.autoruns if a.level in (w.WARN, w.DANGER)]),
+              ("Remote access / monitoring", r.tools), ("Browser extensions", [e for e in r.extensions
+                                                                                if e.enabled and e.level != w.OK])]
+    for title, items in groups:
+        print(f"\n{title}:" + ("" if items else " nothing to review"))
+        for it in items:
+            print(f"{mark[it.level]} {it.name}")
+            for _l, why in getattr(it, "reasons", []):
+                print(f"      {why}")
+    print("\nProtection:")
+    for c in r.checks:
+        print(f"{mark[c.level]} {c.title}: {c.detail}")
+    return 0
+
+
+def _cmd_privacy(args) -> int:
+    from .core import privacy
+    from .core.fsutil import human_size
+
+    for t in privacy.traces():
+        size = f"  {human_size(t.size)}" if t.size else ""
+        print(f"{t.count:>8,}{size:>11}  {t.title}")
+    print("\nData sharing:")
+    for s in privacy.settings():
+        print(f"  {s.state:8} {s.title}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     parser = argparse.ArgumentParser(prog="driveshift", description="Move heavy folders off your system drive "
@@ -187,6 +230,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("path", nargs="?", default=os.environ.get("SystemDrive", "C:") + "\\")
     p.add_argument("--top", type=int, default=15)
     sub.add_parser("insights", help="show hidden system space")
+    sub.add_parser("watchdog", help="what uses the camera/mic, goes online or starts by itself")
+    sub.add_parser("privacy", help="activity traces Windows keeps and data-sharing switches")
     args = parser.parse_args(argv)
 
     if args.job:
@@ -195,7 +240,7 @@ def main(argv: list[str] | None = None) -> int:
         return run_job_file(args.job)
     handlers = {"scan": _cmd_scan, "move": _cmd_move, "restore": _cmd_restore,
                 "verify": _cmd_verify, "history": _cmd_history, "games": _cmd_games, "analyze": _cmd_analyze,
-                "insights": _cmd_insights}
+                "insights": _cmd_insights, "watchdog": _cmd_watchdog, "privacy": _cmd_privacy}
     if args.cmd in handlers:
         _ensure_console()
         return handlers[args.cmd](args)

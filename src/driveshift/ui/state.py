@@ -35,6 +35,9 @@ class AppState(QObject):
     analysis_progress = Signal("qint64", "qint64", str)
     analysis_done = Signal(object)
     analysis_failed = Signal(str)
+    watchdog_step = Signal(str)
+    watchdog_done = Signal(object)
+    privacy_done = Signal(object)
 
     def __init__(self, window: QWidget | None = None):
         super().__init__()
@@ -54,6 +57,8 @@ class AppState(QObject):
         self.analysis = None
         self.insights = None
         self.hidden = None
+        self.watchdog = None
+        self.privacy = None
         self._tick = QTimer(self)
         self._tick.timeout.connect(self._flush)
         self._tick.start(250)
@@ -214,6 +219,36 @@ class AppState(QObject):
     def analysis_running(self) -> bool:
         return self._alive("_an_w")
 
+    def start_watchdog(self) -> None:
+        from ..core import sysinfo, watchdog
+        if self._alive("_wd_w"):
+            return
+        sysinfo.clear_fact_cache()
+        self._wd_w = FuncWorker(watchdog.full_report, self.watchdog_step.emit, parent=self)
+        self._wd_w.result.connect(self._watchdog_ready)
+        self._wd_w.failed.connect(lambda m: self.watchdog_step.emit("Failed: " + m))
+        self._wd_w.start()
+
+    def _watchdog_ready(self, report) -> None:
+        self.watchdog = report
+        self.watchdog_done.emit(report)
+
+    @property
+    def watchdog_running(self) -> bool:
+        return self._alive("_wd_w")
+
+    def start_privacy(self) -> None:
+        from ..core import privacy
+        if self._alive("_pv_w"):
+            return
+        self._pv_w = FuncWorker(lambda: (privacy.traces(), privacy.settings(), privacy.backups()), parent=self)
+        self._pv_w.result.connect(self._privacy_ready)
+        self._pv_w.start()
+
+    def _privacy_ready(self, res) -> None:
+        self.privacy = res
+        self.privacy_done.emit(res)
+
     def shutdown(self) -> None:
         """Stop every background job before the window closes."""
         self.stop_scan()
@@ -221,7 +256,7 @@ class AppState(QObject):
             w = getattr(self, name, None)
             if w and w.isRunning():
                 w.stop()
-        for name in ("_games_w", "_an_w", "_ins_w", "_hid_w"):
+        for name in ("_games_w", "_an_w", "_ins_w", "_hid_w", "_wd_w", "_pv_w"):
             w = getattr(self, name, None)
             if w and w.isRunning():
                 w.wait(15000)

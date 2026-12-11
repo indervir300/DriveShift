@@ -17,6 +17,7 @@ from .icon import app_icon, logo_pixmap
 from .icons import IconLabel, icon
 from .pages import AboutPage, CleanPage, DashboardPage, HistoryPage, LinksPage, ScanPage, SettingsPage
 from .pages2 import GamesPage, SpacePage, SystemPage
+from .pages3 import PrivacyPage, WatchdogPage
 from .state import AppState
 from .widgets import Toast, button, label
 from .winstyle import apply_title_bar
@@ -27,6 +28,8 @@ NAV_MAIN = [
     ("games", "Games", "cat-game-dev", GamesPage),
     ("space", "Space map", "pie-chart", SpacePage),
     ("system", "System", "monitor", SystemPage),
+    ("watchdog", "Watchdog", "radar", WatchdogPage),
+    ("privacy", "Privacy", "fingerprint", PrivacyPage),
     ("links", "Links", "link", LinksPage),
     ("clean", "Clean up", "trash", CleanPage),
     ("history", "History", "history", HistoryPage),

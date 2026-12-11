@@ -22,6 +22,10 @@ bigger drive, and puts a **directory junction** at the original path. Programs s
 |---|---|---|
 | ![Space map](docs/screenshot-space.png) | ![Games](docs/screenshot-games.png) | ![System](docs/screenshot-system.png) |
 
+| Watchdog | Privacy |
+|---|---|
+| ![Watchdog](docs/screenshot-watchdog.png) | ![Privacy](docs/screenshot-privacy.png) |
+
 ## Features
 
 - **Scan.** Measures every drive and finds 50+ known space hogs: Unreal Engine Zen/DDC, npm/pnpm/Yarn/Bun,
@@ -67,6 +71,24 @@ bigger drive, and puts a **directory junction** at the original path. Programs s
   day earlier, and the Overview shows how free space on the system drive changed.
 - **Free-space watcher.** Optional: DriveShift stays in the notification area, warns when the system drive falls
   below a limit you choose, and can start with Windows.
+- **Watchdog.** Shows what watches you, goes online or starts by itself, with a plain reason for every finding
+  (no "malware" verdicts, just what is unusual):
+  - every app that used the camera, microphone, location or screen capture, when and for how long, and anything
+    using one *right now* (read from Windows' own CapabilityAccessManager log);
+  - programs with live internet connections and ports open to the network, with their digital signature;
+  - everything that starts automatically: Run keys, Startup folders, scheduled tasks, services, and the hiding
+    places malware uses (Winlogon, Image File Execution Options hijacks, AppInit DLLs, WMI subscriptions).
+    Unsigned files, encoded or hidden PowerShell, scripts from Temp/Downloads and broken signatures are flagged.
+    Run-key and Startup-folder entries can be switched off the same reversible way Task Manager does it;
+  - remote-access tools (TeamViewer, AnyDesk, ...) and keyloggers / employee-monitoring software;
+  - browser extensions (Chrome, Edge, Brave, Vivaldi, Opera) that can read every site, cookies or history;
+  - hosts-file redirects, proxies, Remote Desktop, Defender status and Defender exclusions.
+- **Privacy.** The activity traces Windows keeps and most people never see: programs launched (UserAssist, stored
+  ROT13-scrambled), last-run times (BAM), Timeline, recent files, jump lists, Open/Save dialog history, Run box,
+  Explorer searches, ShellBags (every folder ever opened, USB sticks included), thumbnail cache, Office recent
+  files, notification and browser history, Recall snapshots. Clearing always keeps a backup (.reg export or moved
+  files) that can be restored. Data-sharing switches (advertising ID, typing insights, silent app installs, ...)
+  can be turned off and restored.
 - **Native-feeling UI.** Windows 11 style: sidebar navigation, a folder list with a details panel, a step-by-step progress view, toasts with Undo, Lucide line icons, dark and light themes with a matching title bar.
 - **Data-driven catalog.** Adding a program means adding a few lines of JSON. No code needed.
 
@@ -103,6 +125,8 @@ python -m driveshift history
 python -m driveshift games                                  # installed games and their hidden data
 python -m driveshift analyze C:\ --top 20                  # largest folders, files, untouched folders
 python -m driveshift insights                               # hidden system space
+python -m driveshift watchdog                               # camera/mic use, online programs, autoruns, extensions
+python -m driveshift privacy                                # activity traces and data-sharing switches
 ```
 
 ## Build the .exe
@@ -143,6 +167,9 @@ src/driveshift/
     insights.py    hidden system space and the safe action for each
     snapshots.py   growth tracking between scans
     autostart.py   optional start with Windows (HKCU Run)
+    sysinfo.py     read-only Windows queries: registry, processes, TCP table, signatures
+    watchdog.py    sensors, network, autoruns, monitoring tools, extensions, tampering
+    privacy.py     activity traces, clear-with-backup, data-sharing switches
     safety.py      pre-flight checks and protected-path rules
     jobs.py        move / restore / repair / clean / batch, with rollback
     robocopy.py    robocopy runner with per-file progress
@@ -168,6 +195,8 @@ New catalog entries are the easiest and most useful contribution. See [CONTRIBUT
 - Some programs resolve the link and remember the new path. That is harmless, but undoing the move then needs that
   program's own settings changed back.
 - Docker Desktop and WSL have their own built-in "move" features, which are preferred. The catalog says so.
+- Watchdog is a second opinion, not an antivirus: it reads what Windows records and points at what is unusual.
+  Some sources (last-run times, WMI subscriptions) are only readable as administrator.
 - If the target drive is missing (for example an unplugged USB disk), programs see an error until it is back.
 
 ## License
