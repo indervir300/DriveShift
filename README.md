@@ -184,6 +184,11 @@ tests/             round-trip tests on throw-away folders
 scripts/           build.ps1, run.ps1, make_icon.py
 ```
 
+## Roadmap
+
+Planned features, from duplicate finding to live camera/mic alerts and a secrets scanner, are listed in
+[ROADMAP.md](ROADMAP.md).
+
 ## Contributing
 
 New catalog entries are the easiest and most useful contribution. See [CONTRIBUTING.md](CONTRIBUTING.md).
