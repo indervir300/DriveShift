@@ -18,6 +18,10 @@ bigger drive, and puts a **directory junction** at the original path. Programs s
 |---|---|---|
 | ![Folders](docs/screenshot-scan.png) | ![Move progress](docs/screenshot-move.png) | ![Light theme](docs/screenshot-light.png) |
 
+| Space map | Games | Hidden system space |
+|---|---|---|
+| ![Space map](docs/screenshot-space.png) | ![Games](docs/screenshot-games.png) | ![System](docs/screenshot-system.png) |
+
 ## Features
 
 - **Scan.** Measures every drive and finds 50+ known space hogs: Unreal Engine Zen/DDC, npm/pnpm/Yarn/Bun,
@@ -42,6 +46,27 @@ bigger drive, and puts a **directory junction** at the original path. Programs s
 - **Elevation only when needed.** DriveShift runs as a normal user. If one operation needs admin rights (for
   example a ProgramData folder), only that operation runs in an elevated helper after the UAC prompt, and progress
   still shows live.
+- **Games.** Reads the libraries of Steam (all library folders), Epic Games, GOG, Ubisoft Connect, the Xbox app,
+  and games registered by EA, Battle.net, Riot, Rockstar and other publishers. For every game it finds the data
+  normal users never see: Steam shader caches and Workshop mods, Steam Cloud saves, Unreal games' `Saved` folders in
+  AppData (split into saves, settings, logs, crash reports and caches), Unity data in `LocalLow`, `Saved Games` and
+  `Documents`. Saves and settings are never offered for cleaning. Saves left by uninstalled games are listed too.
+  Games on the system drive can be moved with a link like any folder.
+- **Space map.** A full pass over a drive or folder (about 20-45 s for a typical system drive; links are never
+  followed). It shows a two-level treemap you can click into, the largest files, folders untouched for 6+ months,
+  a breakdown by file type, and how much space the scan could not read (restore points, protected system files).
+  Right-click any block to open it, move it or add it to the Folders list.
+- **Hidden system space.** Recycle Bin, hibernation file, page file, previous Windows installation, error reports,
+  memory dumps and kernel reports, Delivery Optimization cache, WinSxS component store, reserved storage, driver
+  store, extracted driver installers, search index and restore points. Each one says what it is and offers the
+  gentlest fix: the Windows setting that manages it, Windows' own tool (DISM, powercfg) run elevated, or DriveShift's
+  checked clean job. Nothing changes without a click and a confirmation.
+- **Heavy app data no catalog knows.** Folders over 500 MB in AppData, LocalLow, ProgramData and the profile's
+  dot-folders that have no catalog entry, ready to move.
+- **Growth tracking.** Each scan stores a small snapshot. The Folders list shows what grew since the scan about a
+  day earlier, and the Overview shows how free space on the system drive changed.
+- **Free-space watcher.** Optional: DriveShift stays in the notification area, warns when the system drive falls
+  below a limit you choose, and can start with Windows.
 - **Native-feeling UI.** Windows 11 style: sidebar navigation, a folder list with a details panel, a step-by-step progress view, toasts with Undo, Lucide line icons, dark and light themes with a matching title bar.
 - **Data-driven catalog.** Adding a program means adding a few lines of JSON. No code needed.
 
@@ -75,6 +100,9 @@ python -m driveshift move "C:\Users\me\.gradle" --to D:\DriveShift --process jav
 python -m driveshift restore "C:\Users\me\.gradle"          # undo
 python -m driveshift verify                                 # check all links
 python -m driveshift history
+python -m driveshift games                                  # installed games and their hidden data
+python -m driveshift analyze C:\ --top 20                  # largest folders, files, untouched folders
+python -m driveshift insights                               # hidden system space
 ```
 
 ## Build the .exe
@@ -110,6 +138,11 @@ src/driveshift/
   core/            engine, no Qt: safe to use from CLI and tests
     catalog.py     loads data/catalog.json (+ user files in %LOCALAPPDATA%\DriveShift\catalog.d)
     scanner.py     discovery and parallel size measurement
+    games.py       launcher libraries (Steam VDF, Epic manifests, registry) and hidden game data
+    analyzer.py    deep drive analysis: size tree, largest/untouched files, file types, hidden app data
+    insights.py    hidden system space and the safe action for each
+    snapshots.py   growth tracking between scans
+    autostart.py   optional start with Windows (HKCU Run)
     safety.py      pre-flight checks and protected-path rules
     jobs.py        move / restore / repair / clean / batch, with rollback
     robocopy.py    robocopy runner with per-file progress
@@ -118,7 +151,7 @@ src/driveshift/
     verify.py      link health and repair suggestions
     history.py     JSONL operation log
     winapi.py      ctypes: drives, processes, elevation
-  ui/              PySide6 interface: pages, dialogs, theme tokens, widgets, SVG icons, workers
+  ui/              PySide6 interface: pages, dialogs, treemap, theme tokens, widgets, SVG icons, workers
   data/            catalog.json, catalog.schema.json, icon
 tests/             round-trip tests on throw-away folders
 scripts/           build.ps1, run.ps1, make_icon.py

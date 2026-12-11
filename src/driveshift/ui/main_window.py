@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow, QProgressBar,
+import time
+
+from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QMenu, QSystemTrayIcon, QFrame, QHBoxLayout, QLabel, QMainWindow, QProgressBar,
                                QPushButton, QStackedWidget, QVBoxLayout, QWidget)
 
 from .. import APP_NAME, __version__
 from ..core import history
-from ..core.winapi import is_admin
+from ..core.fsutil import human_size
+from ..core.winapi import free_space, is_admin, system_drive
 from . import theme
 from .icon import app_icon, logo_pixmap
 from .icons import IconLabel, icon
 from .pages import AboutPage, CleanPage, DashboardPage, HistoryPage, LinksPage, ScanPage, SettingsPage
+from .pages2 import GamesPage, SpacePage, SystemPage
 from .state import AppState
 from .widgets import Toast, button, label
 from .winstyle import apply_title_bar
@@ -20,6 +24,9 @@ from .winstyle import apply_title_bar
 NAV_MAIN = [
     ("dashboard", "Overview", "dashboard", DashboardPage),
     ("scan", "Folders", "folder", ScanPage),
+    ("games", "Games", "cat-game-dev", GamesPage),
+    ("space", "Space map", "pie-chart", SpacePage),
+    ("system", "System", "monitor", SystemPage),
     ("links", "Links", "link", LinksPage),
     ("clean", "Clean up", "trash", CleanPage),
     ("history", "History", "history", HistoryPage),
@@ -47,7 +54,69 @@ class MainWindow(QMainWindow):
         self.toasts: list[Toast] = []
         self.apply_theme(self.state.settings.theme, rebuild=False)
         self._build()
+        self.tray: QSystemTrayIcon | None = None
+        self._quitting = False
+        self._last_warn = 0.0
+        self._watch = QTimer(self)
+        self._watch.timeout.connect(self.check_space)
+        self.state.tray_changed.connect(self.update_tray)
+        self.update_tray()
         self.state.start_scan()
+
+    # ---------------------------------------------------------------- tray
+    def update_tray(self) -> None:
+        on = bool(self.state.settings.extra.get("tray"))
+        QApplication.instance().setQuitOnLastWindowClosed(not on)
+        if on and self.tray is None and QSystemTrayIcon.isSystemTrayAvailable():
+            self.tray = QSystemTrayIcon(app_icon(), self)
+            self.tray.setToolTip(APP_NAME)
+            menu = QMenu()
+            menu.addAction("Open DriveShift", self.bring_up)
+            menu.addAction("Check free space now", lambda: self.check_space(force=True))
+            menu.addSeparator()
+            menu.addAction("Quit", self.quit_app)
+            self.tray.setContextMenu(menu)
+            self._tray_menu = menu
+            self.tray.activated.connect(lambda r: self.bring_up() if r in (QSystemTrayIcon.Trigger,
+                                                                            QSystemTrayIcon.DoubleClick) else None)
+            self.tray.messageClicked.connect(self.bring_up)
+            self.tray.show()
+            self._watch.start(10 * 60 * 1000)
+            QTimer.singleShot(5000, self.check_space)
+        elif not on and self.tray is not None:
+            self.tray.hide()
+            self.tray.deleteLater()
+            self.tray = None
+            self._watch.stop()
+
+    def check_space(self, force: bool = False) -> None:
+        limit = int(self.state.settings.extra.get("low_space_gb", 15)) * 1024 ** 3
+        try:
+            free = free_space(system_drive() + "\\")
+        except OSError:
+            return
+        if self.tray is None:
+            return
+        self.tray.setToolTip(f"{APP_NAME}: {human_size(free)} free on {system_drive()}")
+        low = free < limit
+        if force or (low and time.time() - self._last_warn > 6 * 3600):
+            self._last_warn = time.time()
+            if low:
+                self.tray.showMessage(f"{system_drive()} is running low", f"Only {human_size(free)} free. Open "
+                                      "DriveShift to move folders to another drive.", QSystemTrayIcon.Warning, 15000)
+            else:
+                self.tray.showMessage(APP_NAME, f"{human_size(free)} free on {system_drive()}.",
+                                      QSystemTrayIcon.Information, 6000)
+
+    def bring_up(self) -> None:
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def quit_app(self) -> None:
+        self._quitting = True
+        self.close()
+        QApplication.instance().quit()
 
     # ----------------------------------------------------------------- UI
     def _nav_button(self, key: str, text: str, icon_name: str) -> QPushButton:
@@ -209,5 +278,14 @@ class MainWindow(QMainWindow):
         apply_title_bar(self, theme.current())
 
     def closeEvent(self, e) -> None:
-        self.state.stop_scan()
+        if self.tray is not None and not self._quitting:
+            e.ignore()
+            self.hide()
+            if not self.state.settings.extra.get("tray_hint_shown"):
+                self.state.settings.extra["tray_hint_shown"] = True
+                self.state.settings.save()
+                self.tray.showMessage(APP_NAME, "DriveShift keeps watching free space from here. Right-click the "
+                                      "icon to quit.", QSystemTrayIcon.Information, 6000)
+            return
+        self.state.shutdown()
         super().closeEvent(e)

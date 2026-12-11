@@ -281,3 +281,47 @@ def developer_mode_enabled() -> bool:
 def open_in_explorer(path: str) -> None:
     if IS_WINDOWS and os.path.exists(path):
         os.startfile(path)  # type: ignore[attr-defined]
+
+
+def shell_runas(exe: str, params: str, show: bool = True, wait: bool = False) -> int | None:
+    """Run any program elevated (UAC). Returns the exit code when *wait*, else 0; None if declined."""
+    info = _SHELLEXECUTEINFOW()
+    info.cbSize = ctypes.sizeof(info)
+    info.fMask = 0x00000040
+    info.lpVerb = "runas"
+    info.lpFile = exe
+    info.lpParameters = params
+    info.nShow = 1 if show else 0
+    if not ctypes.windll.shell32.ShellExecuteExW(ctypes.byref(info)):
+        return None
+    if not wait:
+        close_handle(info.hProcess)
+        return 0
+    ctypes.windll.kernel32.WaitForSingleObject(wintypes.HANDLE(info.hProcess), 0xFFFFFFFF)
+    code = process_exit_code(info.hProcess)
+    close_handle(info.hProcess)
+    return code
+
+
+def open_uri(uri: str) -> None:
+    """Open ms-settings: pages, control panel applets and similar."""
+    if IS_WINDOWS:
+        os.startfile(uri)  # type: ignore[attr-defined]
+
+
+class _SHQUERYRBINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.DWORD), ("i64Size", ctypes.c_longlong), ("i64NumItems", ctypes.c_longlong)]
+
+
+def recycle_bin_size(root: str | None = None) -> tuple[int, int]:
+    """(bytes, items) in the Recycle Bin of *root*, or of all drives."""
+    info = _SHQUERYRBINFO()
+    info.cbSize = ctypes.sizeof(info)
+    if ctypes.windll.shell32.SHQueryRecycleBinW(root, ctypes.byref(info)) != 0:
+        return 0, 0
+    return info.i64Size, info.i64NumItems
+
+
+def empty_recycle_bin(root: str | None = None) -> bool:
+    # SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND; the app asks first
+    return ctypes.windll.shell32.SHEmptyRecycleBinW(None, root, 0x7) in (0, -2147418113)

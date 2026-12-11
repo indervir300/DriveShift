@@ -83,7 +83,7 @@ class JobController(QObject):
     """
 
     phase = Signal(str)
-    progress = Signal(int, int, str)   # done bytes, total bytes, current file
+    progress = Signal("qint64", "qint64", str)   # done bytes, total bytes, current file
     log = Signal(str, str)              # text, level
     done = Signal(dict)
 
@@ -210,3 +210,55 @@ class FuncWorker(QThread):
             self.result.emit(self.fn(*self.args, **self.kwargs))
         except Exception as exc:  # surfaced in the UI
             self.failed.emit(str(exc))
+
+
+class GamesWorker(QThread):
+    found = Signal(object)
+    measured = Signal(object)
+    finished_all = Signal(object)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._stop = threading.Event()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def run(self):
+        from ..core import games
+        try:
+            res = games.discover()
+        except Exception:  # keep the UI alive on odd registry data
+            res = games.GamesResult([], [], [], [])
+        self.found.emit(res)
+        try:
+            games.measure(res, on_game=self.measured.emit, cancel=self._stop.is_set)
+        except Cancelled:
+            return
+        self.finished_all.emit(res)
+
+
+class AnalyzeWorker(QThread):
+    progress = Signal("qint64", "qint64", str)
+    done = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, root: str, parent=None):
+        super().__init__(parent)
+        self.root = root
+        self._stop = threading.Event()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def run(self):
+        from ..core import analyzer
+        try:
+            a = analyzer.analyze(self.root, progress=self.progress.emit, cancel=self._stop.is_set)
+        except Cancelled:
+            self.failed.emit("cancelled")
+            return
+        except Exception as exc:
+            self.failed.emit(str(exc))
+            return
+        self.done.emit(a)

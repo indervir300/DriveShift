@@ -8,13 +8,14 @@ import os
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QMessageBox, QWidget
 
-from ..core import jobs, links, scanner
+from ..core import jobs, links, scanner, snapshots
+from ..core.winapi import list_drives
 from ..core.appdata import Settings
 from ..core.catalog import load_catalog
 from ..core.fsutil import human_size
 from ..core.scanner import ScanItem
 from .dialogs import CleanConfirmDialog, OperationDialog
-from .workers import ScanWorker
+from .workers import AnalyzeWorker, FuncWorker, GamesWorker, ScanWorker
 
 
 class AppState(QObject):
@@ -24,6 +25,16 @@ class AppState(QObject):
     operation_done = Signal(dict)
     theme_changed = Signal(str)
     navigate = Signal(str)
+    tray_changed = Signal()
+    games_found = Signal(object)
+    games_measured = Signal(object)
+    games_done = Signal(object)
+    insights_done = Signal(object)
+    hidden_done = Signal(object)
+    analysis_started = Signal(str)
+    analysis_progress = Signal("qint64", "qint64", str)
+    analysis_done = Signal(object)
+    analysis_failed = Signal(str)
 
     def __init__(self, window: QWidget | None = None):
         super().__init__()
@@ -35,6 +46,14 @@ class AppState(QObject):
         self.scanning = False
         self._worker: ScanWorker | None = None
         self._dirty = False
+        self.growth: dict[str, int] = {}          # folder key -> bytes grown since the baseline snapshot
+        self.snaps: list[dict] = snapshots.load()
+        self.baseline: dict | None = None
+        # results of the other analyses, kept here so they survive a theme switch
+        self.games = None
+        self.analysis = None
+        self.insights = None
+        self.hidden = None
         self._tick = QTimer(self)
         self._tick.timeout.connect(self._flush)
         self._tick.start(250)
@@ -98,9 +117,114 @@ class AppState(QObject):
 
     def _on_finished(self) -> None:
         self.scanning = False
+        self._record_snapshot()
         self._flush()
         self.items_changed.emit()
         self.scan_finished.emit()
+
+    def _record_snapshot(self) -> None:
+        if self._worker and self._worker._stop.is_set():
+            return
+        sizes = {it.key: it.size for it in self.items.values() if it.size and it.status != scanner.BROKEN}
+        try:
+            free = {d.letter: d.free for d in list_drives()}
+            snaps = snapshots.load()
+            self.baseline = snapshots.baseline(snaps)
+            self.growth = snapshots.growth(sizes, self.baseline)
+            snapshots.record(sizes, free)
+            self.snaps = snapshots.load()
+        except OSError:
+            pass
+
+    # ------------------------------------------------- other analyses
+    # The workers live here, not in the pages: pages are rebuilt on a theme switch and a
+    # QThread must never be destroyed while it runs.
+    def _alive(self, name: str) -> bool:
+        w = getattr(self, name, None)
+        return bool(w and w.isRunning())
+
+    def start_games(self) -> None:
+        if self._alive("_games_w"):
+            return
+        self._games_w = GamesWorker(self)
+        self._games_w.found.connect(self._games_found)
+        self._games_w.measured.connect(self.games_measured.emit)
+        self._games_w.finished_all.connect(self._games_done)
+        self._games_w.start()
+
+    def _games_found(self, res) -> None:
+        self.games = res
+        self.games_found.emit(res)
+
+    def _games_done(self, res) -> None:
+        self.games = res
+        self.games_done.emit(res)
+
+    @property
+    def games_running(self) -> bool:
+        return self._alive("_games_w")
+
+    def start_insights(self) -> None:
+        from ..core import analyzer, insights
+        if not self._alive("_ins_w"):
+            self._ins_w = FuncWorker(insights.collect, parent=self)
+            self._ins_w.result.connect(self._insights_ready)
+            self._ins_w.failed.connect(lambda _m: self._insights_ready([]))
+            self._ins_w.start()
+        if not self._alive("_hid_w"):
+            paths = set(self.custom_paths)
+            for e in self.catalog.entries:
+                paths.update(e.resolve())
+            self._hid_w = FuncWorker(analyzer.discover_hidden, paths, parent=self)
+            self._hid_w.result.connect(self._hidden_ready)
+            self._hid_w.failed.connect(lambda _m: self._hidden_ready([]))
+            self._hid_w.start()
+
+    def _insights_ready(self, items) -> None:
+        self.insights = items
+        self.insights_done.emit(items)
+
+    def _hidden_ready(self, items) -> None:
+        self.hidden = items
+        self.hidden_done.emit(items)
+
+    @property
+    def insights_running(self) -> bool:
+        return self._alive("_ins_w")
+
+    def start_analysis(self, root: str) -> None:
+        if self._alive("_an_w"):
+            return
+        self._an_w = AnalyzeWorker(root, self)
+        self._an_w.progress.connect(self.analysis_progress.emit)
+        self._an_w.done.connect(self._analysis_ready)
+        self._an_w.failed.connect(self.analysis_failed.emit)
+        self._an_w.start()
+        self.analysis_started.emit(root)
+
+    def _analysis_ready(self, a) -> None:
+        self.analysis = a
+        self.analysis_done.emit(a)
+
+    def cancel_analysis(self) -> None:
+        if self._alive("_an_w"):
+            self._an_w.stop()
+
+    @property
+    def analysis_running(self) -> bool:
+        return self._alive("_an_w")
+
+    def shutdown(self) -> None:
+        """Stop every background job before the window closes."""
+        self.stop_scan()
+        for name in ("_games_w", "_an_w"):
+            w = getattr(self, name, None)
+            if w and w.isRunning():
+                w.stop()
+        for name in ("_games_w", "_an_w", "_ins_w", "_hid_w"):
+            w = getattr(self, name, None)
+            if w and w.isRunning():
+                w.wait(15000)
 
     def sorted_items(self) -> list[ScanItem]:
         return sorted(self.items.values(), key=lambda i: i.size, reverse=True)

@@ -115,12 +115,58 @@ def _cmd_history(args) -> int:
     return 0
 
 
+def _cmd_games(args) -> int:
+    from .core import games
+    from .core.fsutil import human_size
+
+    res = games.discover()
+    games.measure(res)
+    print("Launchers: " + (", ".join(res.launchers) or "none"))
+    for g in sorted(res.games, key=lambda g: g.size, reverse=True):
+        print(f"{human_size(g.size):>10}  {g.launcher:<16} {g.name}  [{g.install_path}]")
+        for d in g.data:
+            if d.size:
+                print(f"{'':>12}{d.label:<14} {human_size(d.size):>10}  {d.path}")
+    for o in res.orphans:
+        print(f"{human_size(o.size):>10}  (not installed)  {o.note}  [{o.path}]")
+    return 0
+
+
+def _cmd_analyze(args) -> int:
+    from .core import analyzer
+    from .core.fsutil import human_size
+
+    a = analyzer.analyze(args.path)
+    print(f"{human_size(a.root.size)} in {a.scanned_files:,} files ({a.seconds:.0f} s, {a.skipped} folders skipped)")
+    print("\nLargest folders:")
+    for c in a.root.children[:args.top]:
+        print(f"  {human_size(c.size):>10}  {c.path}")
+    print("\nLargest files:")
+    for f in a.files[:args.top]:
+        print(f"  {human_size(f.size):>10}  {f.path}")
+    print(f"\nUntouched for {analyzer.COLD_DAYS}+ days:")
+    for n in a.cold[:args.top]:
+        print(f"  {human_size(n.size):>10}  {n.path}")
+    return 0
+
+
+def _cmd_insights(args) -> int:
+    from .core import insights
+    from .core.fsutil import human_size
+
+    for i in insights.collect():
+        size = human_size(i.size) if i.size is not None else ("admin only" if i.unreadable else "-")
+        print(f"{size:>12}  {i.title}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     parser = argparse.ArgumentParser(prog="driveshift", description="Move heavy folders off your system drive "
                                      "and leave a junction behind.")
     parser.add_argument("--version", action="version", version=f"DriveShift {__version__}")
     parser.add_argument("--job", help=argparse.SUPPRESS)
+    parser.add_argument("--tray", action="store_true", help="start minimized to the notification area")
     sub = parser.add_subparsers(dest="cmd")
     sub.add_parser("gui", help="start the graphical app (default)")
     sub.add_parser("scan", help="list known heavy folders and their sizes")
@@ -136,6 +182,11 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("verify", help="check all relocations")
     p = sub.add_parser("history", help="show the operation log")
     p.add_argument("--limit", type=int, default=50)
+    sub.add_parser("games", help="list installed games and their hidden data")
+    p = sub.add_parser("analyze", help="deep space analysis of a drive or folder")
+    p.add_argument("path", nargs="?", default=os.environ.get("SystemDrive", "C:") + "\\")
+    p.add_argument("--top", type=int, default=15)
+    sub.add_parser("insights", help="show hidden system space")
     args = parser.parse_args(argv)
 
     if args.job:
@@ -143,10 +194,11 @@ def main(argv: list[str] | None = None) -> int:
 
         return run_job_file(args.job)
     handlers = {"scan": _cmd_scan, "move": _cmd_move, "restore": _cmd_restore,
-                "verify": _cmd_verify, "history": _cmd_history}
+                "verify": _cmd_verify, "history": _cmd_history, "games": _cmd_games, "analyze": _cmd_analyze,
+                "insights": _cmd_insights}
     if args.cmd in handlers:
         _ensure_console()
         return handlers[args.cmd](args)
     from .ui.app import run_gui
 
-    return run_gui()
+    return run_gui(tray=args.tray)

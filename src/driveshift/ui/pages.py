@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPixmap
@@ -219,7 +220,16 @@ class DashboardPage(Page):
         clear_layout(self.legend)
         if sysd:
             self.sys_title.setText(f"System drive  ({sysd.letter})")
-            self.sys_free.setText(f"{human_size(sysd.free)} free of {human_size(sysd.total)}")
+            free_text = f"{human_size(sysd.free)} free of {human_size(sysd.total)}"
+            base = self.state.baseline
+            if base and sysd.letter in base.get("free", {}):
+                delta = sysd.free - base["free"][sysd.letter]
+                if abs(delta) >= 256 * 1024 * 1024:
+                    hours = (time.time() - base.get("t", time.time())) / 3600
+                    since = f"{hours:.0f} h" if hours < 48 else f"{hours / 24:.0f} days"
+                    free_text += (f"   ·   {'+' if delta > 0 else '−'}{human_size(abs(delta))} free space "
+                                  f"in the last {since}")
+            self.sys_free.setText(free_text)
             movable = min(t["movable"], sysd.used)
             other = max(sysd.used - movable, 0)
             self.sys_bar.set_segments([(other, other_used_color()), (movable, p.accent)], sysd.total)
@@ -302,7 +312,7 @@ class FolderRow(QFrame):
     clicked = Signal(object)
     activated = Signal(object)
 
-    def __init__(self, item: ScanItem, measured: bool, selected: bool):
+    def __init__(self, item: ScanItem, measured: bool, selected: bool, grew: int = 0):
         super().__init__()
         self.item = item
         self.setObjectName("Row")
@@ -320,9 +330,19 @@ class FolderRow(QFrame):
         status.setFixedWidth(150)
         lay.addWidget(status)
         size = label(human_size(item.size) if measured else "—", "size" if measured else "caption")
-        size.setFixedWidth(80)
         size.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        lay.addWidget(size)
+        col = vbox(size, spacing=1)
+        if grew and measured:
+            g = label(("+" if grew > 0 else "−") + human_size(abs(grew)), "caption")
+            g.setAlignment(Qt.AlignRight)
+            if grew >= 100 * 1024 * 1024:
+                g.setStyleSheet(f"color: {theme.current().warning};")
+            g.setToolTip("Change since the scan about a day ago")
+            col.addWidget(g)
+        holder = QWidget()
+        holder.setFixedWidth(80)
+        holder.setLayout(col)
+        lay.addWidget(holder)
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
@@ -558,7 +578,7 @@ class ScanPage(Page):
         items, small = self._filtered()
         for it in items:
             measured = it.key in self.state.measured or not self.state.scanning
-            row = FolderRow(it, measured, it.key == self.selected)
+            row = FolderRow(it, measured, it.key == self.selected, self.state.growth.get(it.key, 0))
             row.clicked.connect(self._select)
             row.activated.connect(self._activate)
             self.rows.addWidget(row)
@@ -952,6 +972,29 @@ class SettingsPage(Page):
         self._add(SettingRow("shield-check", "Verify timestamps",
                              "After copying, compare modification times as well as file sizes.", self.mtime))
 
+        self._section("Background")
+        self.tray = QCheckBox()
+        self.tray.setChecked(bool(s.extra.get("tray")))
+        self.tray.toggled.connect(self._tray)
+        self._add(SettingRow("bell", "Watch free space",
+                             "Keep DriveShift in the notification area when the window is closed and warn when "
+                             "the system drive runs low.", self.tray))
+        self.low = QSpinBox()
+        self.low.setRange(1, 500)
+        self.low.setSuffix(" GB")
+        self.low.setValue(int(s.extra.get("low_space_gb", 15)))
+        self.low.setFixedWidth(100)
+        self.low.setAlignment(Qt.AlignCenter)
+        self.low.valueChanged.connect(self._save)
+        self._add(SettingRow("alert", "Warn below", "Show a notification when free space on the system drive "
+                             "falls below this.", self.low))
+        from ..core import autostart
+        self.autostart = QCheckBox()
+        self.autostart.setChecked(autostart.is_enabled())
+        self.autostart.toggled.connect(self._autostart)
+        self._add(SettingRow("play", "Start with Windows", "Start minimized to the notification area when you "
+                             "sign in.", self.autostart))
+
         self._section("Permissions")
         if is_admin():
             ctl = label("Running as administrator", "secondary")
@@ -993,7 +1036,23 @@ class SettingsPage(Page):
         s.target_root = os.path.normpath(self.target.text().strip()) if self.target.text().strip() else ""
         s.robocopy_threads = self.threads.value()
         s.check_timestamps = self.mtime.isChecked()
+        s.extra["low_space_gb"] = self.low.value()
         s.save()
+
+    def _tray(self, on: bool):
+        self.state.settings.extra["tray"] = on
+        self.state.settings.save()
+        self.state.tray_changed.emit()
+
+    def _autostart(self, on: bool):
+        from ..core import autostart
+        try:
+            autostart.set_enabled(on)
+        except OSError as exc:
+            QMessageBox.warning(self, APP_NAME, f"Could not change the startup setting: {exc}")
+            return
+        if on and not self.tray.isChecked():
+            self.tray.setChecked(True)
 
     def _theme(self, value: str):
         self.state.settings.theme = value

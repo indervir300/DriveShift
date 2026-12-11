@@ -8,7 +8,7 @@ import sys
 from .. import APP_NAME
 
 
-def run_gui() -> int:
+def run_gui(tray: bool = False) -> int:
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
 
@@ -26,5 +26,8 @@ def run_gui() -> int:
     from .main_window import MainWindow
 
     win = MainWindow()
-    win.show()
+    if tray and win.tray is not None:
+        app.setQuitOnLastWindowClosed(False)
+    else:
+        win.show()
     return app.exec()
