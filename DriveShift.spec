@@ -15,13 +15,13 @@ a = Analysis(
         (os.path.join(SRC, "driveshift", "data", "catalog.schema.json"), "driveshift/data"),
         (os.path.join(SRC, "driveshift", "data", "driveshift.ico"), "driveshift/data"),
     ],
-    hiddenimports=[],
+    hiddenimports=["PySide6.QtSvg"],
     excludes=[
-        # Keep the exe small: DriveShift only uses QtCore/QtGui/QtWidgets.
+        # Keep the exe small: DriveShift only uses QtCore/QtGui/QtWidgets/QtSvg.
         "PySide6.QtNetwork", "PySide6.QtQml", "PySide6.QtQuick", "PySide6.QtWebEngineCore",
         "PySide6.QtWebEngineWidgets", "PySide6.QtMultimedia", "PySide6.Qt3DCore", "PySide6.QtCharts",
         "PySide6.QtDataVisualization", "PySide6.QtPdf", "PySide6.QtSql", "PySide6.QtTest",
-        "PySide6.QtOpenGL", "PySide6.QtSvg", "PySide6.QtBluetooth", "PySide6.QtPositioning",
+        "PySide6.QtOpenGL", "PySide6.QtBluetooth", "PySide6.QtPositioning",
         "tkinter", "unittest", "pydoc", "PIL", "numpy",
     ],
     noarchive=False,

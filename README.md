@@ -12,7 +12,11 @@ data" button, and moving folders by hand breaks things. DriveShift finds those f
 bigger drive, and puts a **directory junction** at the original path. Programs still open
 `C:\Users\you\.gradle` and land on `D:\DriveShift\C\Users\you\.gradle` without noticing.
 
-![DriveShift scan page](docs/screenshot-scan.png)
+![DriveShift overview](docs/screenshot-dashboard.png)
+
+| Folders | Moving a folder | Light theme |
+|---|---|---|
+| ![Folders](docs/screenshot-scan.png) | ![Move progress](docs/screenshot-move.png) | ![Light theme](docs/screenshot-light.png) |
 
 ## Features
 
@@ -38,7 +42,7 @@ bigger drive, and puts a **directory junction** at the original path. Programs s
 - **Elevation only when needed.** DriveShift runs as a normal user. If one operation needs admin rights (for
   example a ProgramData folder), only that operation runs in an elevated helper after the UAC prompt, and progress
   still shows live.
-- **Modern UI.** Sidebar navigation, cards, progress bars, and dark and light themes.
+- **Native-feeling UI.** Windows 11 style: sidebar navigation, a folder list with a details panel, a step-by-step progress view, toasts with Undo, Lucide line icons, dark and light themes with a matching title bar.
 - **Data-driven catalog.** Adding a program means adding a few lines of JSON. No code needed.
 
 ## Download and run
@@ -114,7 +118,7 @@ src/driveshift/
     verify.py      link health and repair suggestions
     history.py     JSONL operation log
     winapi.py      ctypes: drives, processes, elevation
-  ui/              PySide6 interface (pages, dialogs, theme, widgets, workers)
+  ui/              PySide6 interface: pages, dialogs, theme tokens, widgets, SVG icons, workers
   data/            catalog.json, catalog.schema.json, icon
 tests/             round-trip tests on throw-away folders
 scripts/           build.ps1, run.ps1, make_icon.py
@@ -135,4 +139,4 @@ New catalog entries are the easiest and most useful contribution. See [CONTRIBUT
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). Icons from [Lucide](https://lucide.dev) (ISC); see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

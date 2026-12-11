@@ -64,7 +64,7 @@
       "processes": ["node", "npm"],
       "risk": "low",
       "description": "Content-addressed cache of every npm package you installed.",
-      "clean": {"safe": true, "note": "Same as `npm cache clean --force`; packages download again."},
+      "clean": {"safe": true, "note": "Same as npm cache clean --force; packages download again."},
       "tip": "Alternative: npm config set cache D:\\DevCache\\npm-cache"
     },
     {
@@ -84,7 +84,7 @@
       "processes": ["node", "pnpm"],
       "risk": "medium",
       "description": "pnpm's global content-addressable store. Projects hard-link into it, so keep it on the same drive as your projects.",
-      "clean": {"safe": false, "note": "Use `pnpm store prune` instead."}
+      "clean": {"safe": false, "note": "Use pnpm store prune instead."}
     },
     {
       "id": "yarn-cache",
@@ -94,7 +94,7 @@
       "processes": ["node", "yarn"],
       "risk": "low",
       "description": "Yarn v1 and Berry download caches.",
-      "clean": {"safe": true, "note": "Same as `yarn cache clean`."}
+      "clean": {"safe": true, "note": "Same as yarn cache clean."}
     },
     {
       "id": "bun-cache",
@@ -134,7 +134,7 @@
       "processes": ["pip", "pip3"],
       "risk": "low",
       "description": "Wheels and HTTP responses cached by pip.",
-      "clean": {"safe": true, "note": "Same as `pip cache purge`."}
+      "clean": {"safe": true, "note": "Same as pip cache purge."}
     },
     {
       "id": "uv-cache",
@@ -144,7 +144,7 @@
       "processes": ["uv", "uvx"],
       "risk": "low",
       "description": "uv's package cache. uv hard-links from it, so it is fastest on the same drive as your projects.",
-      "clean": {"safe": true, "note": "Same as `uv cache clean`."}
+      "clean": {"safe": true, "note": "Same as uv cache clean."}
     },
     {
       "id": "uv-python",
@@ -153,7 +153,7 @@
       "paths": ["%APPDATA%\\uv\\python"],
       "processes": ["uv", "python*"],
       "risk": "medium",
-      "description": "Python interpreters installed with `uv python install`."
+      "description": "Python interpreters installed with uv python install."
     },
     {
       "id": "poetry-cache",
@@ -163,7 +163,7 @@
       "processes": ["poetry"],
       "risk": "low",
       "description": "Poetry package cache and virtualenvs.",
-      "clean": {"safe": false, "note": "Contains Poetry's virtual environments; use `poetry cache clear`."}
+      "clean": {"safe": false, "note": "Contains Poetry's virtual environments; use poetry cache clear."}
     },
     {
       "id": "python-installs",
@@ -229,8 +229,8 @@
       "paths": ["%LOCALAPPDATA%\\Pub\\Cache"],
       "processes": ["dart", "flutter", "dartaotruntime"],
       "risk": "low",
-      "description": "Packages fetched with `flutter pub get` / `dart pub get`.",
-      "clean": {"safe": true, "note": "Same as `dart pub cache clean`; run pub get again afterwards."},
+      "description": "Packages fetched with flutter pub get / dart pub get.",
+      "clean": {"safe": true, "note": "Same as dart pub cache clean; run pub get again afterwards."},
       "tip": "Alternative: set the PUB_CACHE environment variable."
     },
     {
@@ -318,7 +318,7 @@
       "processes": ["dotnet", "devenv", "MSBuild", "rider64", "VBCSCompiler"],
       "risk": "low",
       "description": "Global NuGet packages folder.",
-      "clean": {"safe": true, "note": "Same as `dotnet nuget locals global-packages --clear`; run restore again."},
+      "clean": {"safe": true, "note": "Same as dotnet nuget locals global-packages --clear; run restore again."},
       "tip": "Alternative: NUGET_PACKAGES environment variable."
     },
     {
@@ -329,7 +329,7 @@
       "processes": ["dotnet", "devenv", "MSBuild"],
       "risk": "low",
       "description": "Downloaded .nupkg HTTP responses.",
-      "clean": {"safe": true, "note": "Same as `dotnet nuget locals http-cache --clear`."}
+      "clean": {"safe": true, "note": "Same as dotnet nuget locals http-cache --clear."}
     },
     {
       "id": "go-build",
@@ -339,7 +339,7 @@
       "processes": ["go", "gopls"],
       "risk": "low",
       "description": "Compiled package cache (GOCACHE).",
-      "clean": {"safe": true, "note": "Same as `go clean -cache`."}
+      "clean": {"safe": true, "note": "Same as go clean -cache."}
     },
     {
       "id": "go-mod",
@@ -349,7 +349,7 @@
       "processes": ["go", "gopls"],
       "risk": "low",
       "description": "Downloaded Go modules (GOMODCACHE). Files are read-only by design.",
-      "clean": {"safe": true, "note": "Same as `go clean -modcache`."}
+      "clean": {"safe": true, "note": "Same as go clean -modcache."}
     },
     {
       "id": "cargo",
@@ -415,8 +415,8 @@
       "paths": ["%LOCALAPPDATA%\\ms-playwright"],
       "processes": ["node", "chrome", "msedge", "firefox", "python*"],
       "risk": "low",
-      "description": "Browser builds downloaded by `playwright install`.",
-      "clean": {"safe": true, "note": "Run `playwright install` again afterwards."},
+      "description": "Browser builds downloaded by playwright install.",
+      "clean": {"safe": true, "note": "Run playwright install again afterwards."},
       "tip": "Alternative: PLAYWRIGHT_BROWSERS_PATH environment variable."
     },
     {
@@ -437,7 +437,7 @@
       "processes": ["Cypress", "node"],
       "risk": "low",
       "description": "Cypress app binaries.",
-      "clean": {"safe": true, "note": "Same as `cypress cache clear`."}
+      "clean": {"safe": true, "note": "Same as cypress cache clear."}
     },
     {
       "id": "docker-wsl",
@@ -447,7 +447,7 @@
       "processes": ["Docker Desktop", "com.docker.backend", "com.docker.build", "vmmem*", "wsl", "wslservice", "wslhost"],
       "risk": "high",
       "description": "Docker images and containers stored in a WSL virtual disk (ext4.vhdx).",
-      "tip": "Preferred: Docker Desktop > Settings > Resources > Disk image location. Quit Docker and run `wsl --shutdown` before moving."
+      "tip": "Preferred: Docker Desktop > Settings > Resources > Disk image location. Quit Docker and run wsl --shutdown before moving."
     },
     {
       "id": "wsl-distros",
@@ -457,7 +457,7 @@
       "processes": ["vmmem*", "wsl", "wslservice", "wslhost"],
       "risk": "high",
       "description": "Virtual disks (ext4.vhdx) of installed Linux distributions.",
-      "tip": "Preferred: `wsl --shutdown` then `wsl --manage <distro> --move D:\\WSL\\<distro>`."
+      "tip": "Preferred: wsl --shutdown then wsl --manage <distro> --move D:\\WSL\\<distro>."
     },
     {
       "id": "nvidia-dxcache",

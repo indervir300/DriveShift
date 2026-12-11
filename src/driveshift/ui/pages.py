@@ -1,30 +1,61 @@
-"""The app's pages: Dashboard, Scan, Links, History, Clean, Settings, About."""
+"""Pages: Overview, Folders, Links, Clean up, History, Settings, About."""
 
 from __future__ import annotations
 
-import html
 import os
 
-from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QGridLayout, QHBoxLayout,
-                               QHeaderView, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QScrollArea,
-                               QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPixmap
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout,
+                               QHBoxLayout, QHeaderView, QLineEdit, QMenu, QMessageBox, QPushButton, QScrollArea,
+                               QSizePolicy, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from .. import APP_NAME, __version__
-from ..core import history, links, scanner, verify
+from ..core import history, scanner, verify
 from ..core.appdata import data_dir, history_path, user_catalog_dir
 from ..core.fsutil import human_size
 from ..core.scanner import ScanItem
 from ..core.winapi import is_admin, list_drives, open_in_explorer, run_elevated
 from . import theme
+from .icons import IconLabel
 from .state import AppState
-from .theme import Glyph
-from .widgets import (Avatar, Banner, Card, Chip, ElidedLabel, GlyphLabel, UsageBar, button, glyph_font, initials,
-                      muted, page_header)
-from .workers import FuncWorker
+from .widgets import (Callout, Card, CategoryIcon, ElidedLabel, EmptyState, SearchField, Segmented, StatusText,
+                      StorageBar, button, clear_layout, divider, hbox, label, page_header, vbox)
 
 SMALL = 50 * 1024 * 1024
+RISK_TEXT = {
+    "low": "Low. A cache or downloads; safe to relocate.",
+    "medium": "Medium. Tools or SDKs. Programs keep working through the link; read the notes first.",
+    "high": "High. Virtual disks. Prefer the program's own option for moving its data.",
+}
+
+
+def other_used_color() -> str:
+    return "#5a5a64" if theme.current().name == "dark" else "#bdbdc6"
+
+
+def item_status(item: ScanItem) -> tuple[str, str]:
+    if item.status == scanner.LINKED:
+        return f"Moved to {os.path.splitdrive(item.link_target)[0] or '?'}", "ok"
+    if item.status == scanner.BROKEN:
+        return "Broken link", "danger"
+    if item.status == scanner.ELSEWHERE:
+        return "On another drive", "muted"
+    if item.entry and not item.entry.move:
+        return "Clean only", "muted"
+    return "On system drive", "info"
+
+
+def dot_icon(state: str) -> QIcon:
+    pm = QPixmap(16, 16)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(theme.state_color(state)))
+    p.drawEllipse(4, 4, 8, 8)
+    p.end()
+    return QIcon(pm)
 
 
 class Page(QWidget):
@@ -35,26 +66,34 @@ class Page(QWidget):
         self.setObjectName("Page")
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
         inner = QWidget()
+        inner.setObjectName("Page")
         self.body = QVBoxLayout(inner)
         self.body.setContentsMargins(32, 28, 32, 28)
-        self.body.setSpacing(16)
+        self.body.setSpacing(20)
         head = QHBoxLayout()
+        head.setSpacing(8)
         head.addWidget(page_header(title, subtitle), 1)
         self.actions = QHBoxLayout()
         self.actions.setSpacing(8)
         head.addLayout(self.actions)
+        head.setAlignment(self.actions, Qt.AlignTop)
         self.body.addLayout(head)
         if scroll:
             area = QScrollArea()
             area.setWidgetResizable(True)
+            area.setFrameShape(QFrame.NoFrame)
             area.setWidget(inner)
-            outer.addWidget(area)
+            outer.addWidget(area, 1)
         else:
-            outer.addWidget(inner)
+            outer.addWidget(inner, 1)
+        self._outer = outer
+
+    def add_footer(self, w: QWidget) -> None:
+        self._outer.addWidget(w)
 
     def listen(self, signal, slot) -> None:
-        """Connect to an AppState signal; undone by detach() when the page is rebuilt."""
         signal.connect(slot)
         self._connections.append((signal, slot))
 
@@ -70,303 +109,432 @@ class Page(QWidget):
         pass
 
 
-def status_chip(item: ScanItem) -> Chip:
-    p = theme.current()
-    if item.status == scanner.LINKED:
-        drive = os.path.splitdrive(item.link_target)[0] or "?"
-        return Chip(f"Moved to {drive}", p.success)
-    if item.status == scanner.BROKEN:
-        return Chip("Broken link", p.danger)
-    if item.status == scanner.ELSEWHERE:
-        return Chip("Not on system drive", p.muted)
-    return Chip("On system drive", p.accent)
+def make_table(columns: list[str], stretch: list[int]) -> QTableWidget:
+    t = QTableWidget(0, len(columns))
+    t.setHorizontalHeaderLabels([c.upper() for c in columns])
+    t.verticalHeader().setVisible(False)
+    t.verticalHeader().setDefaultSectionSize(44)
+    t.setSelectionBehavior(QAbstractItemView.SelectRows)
+    t.setSelectionMode(QAbstractItemView.SingleSelection)
+    t.setEditTriggers(QAbstractItemView.NoEditTriggers)
+    t.setShowGrid(False)
+    t.setFocusPolicy(Qt.NoFocus)
+    t.setWordWrap(False)
+    t.setTextElideMode(Qt.ElideMiddle)
+    t.setMouseTracking(True)
+    t.setIconSize(QSize(16, 16))
+    hh = t.horizontalHeader()
+    hh.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+    hh.setHighlightSections(False)
+    for c in range(len(columns)):
+        hh.setSectionResizeMode(c, QHeaderView.Stretch if c in stretch else QHeaderView.ResizeToContents)
+    return t
 
 
-def risk_chip(risk: str) -> Chip:
-    p = theme.current()
-    return Chip({"low": "Low risk", "medium": "Check notes", "high": "Advanced"}[risk],
-                {"low": p.muted, "medium": p.warning, "high": p.danger}[risk])
-
-
-# ------------------------------------------------------------------ dashboard
+# ================================================================== Overview
 class DashboardPage(Page):
     def __init__(self, state: AppState):
-        super().__init__(state, "Dashboard", "How full your drives are and what DriveShift can do about it.")
-        scan_btn = button("Scan now", Glyph.SCAN, primary=True)
-        scan_btn.clicked.connect(lambda: (state.start_scan(), state.navigate.emit("scan")))
-        self.actions.addWidget(scan_btn)
+        super().__init__(state, "Overview", "Storage on this PC and what DriveShift can free up.")
+        rescan = button("Rescan", "refresh")
+        rescan.clicked.connect(state.start_scan)
+        self.actions.addWidget(rescan)
 
-        self.drives = QGridLayout()
-        self.drives.setSpacing(14)
-        self.body.addLayout(self.drives)
+        # System drive
+        self.sys_card = Card(20, 14)
+        self.sys_title = label("", "section")
+        self.sys_free = label("", "secondary")
+        self.sys_card.add(hbox(IconLabel("drive", theme.current().text2, 18), self.sys_title, None, self.sys_free,
+                               spacing=10))
+        self.sys_bar = StorageBar(10)
+        self.sys_card.add(self.sys_bar)
+        self.legend = QHBoxLayout()
+        self.legend.setSpacing(20)
+        self.sys_card.add(self.legend)
+        self.sys_card.add(divider())
+        self.reco = label("", wrap=True, rich=True)
+        review = button("Review folders", "arrow-right", "primary")
+        review.setLayoutDirection(Qt.RightToLeft)
+        review.setText("Review folders ")
+        review.clicked.connect(lambda: state.navigate.emit("scan"))
+        reco_row = QHBoxLayout()
+        reco_row.setSpacing(16)
+        reco_row.addWidget(self.reco, 1)
+        reco_row.addWidget(review, 0, Qt.AlignVCenter)
+        self.sys_card.add(reco_row)
+        self.body.addWidget(self.sys_card)
 
-        stats = QHBoxLayout()
-        stats.setSpacing(14)
-        self.stat_moved = self._stat(stats, Glyph.LINK, "Moved off the system drive", theme.current().success)
-        self.stat_movable = self._stat(stats, Glyph.MOVE, "Could be moved", theme.current().accent)
-        self.stat_clean = self._stat(stats, Glyph.DELETE, "Cache that can be cleaned", theme.current().warning)
-        self.stat_links = self._stat(stats, Glyph.SHIELD, "Link health", theme.current().success)
-        self.body.addLayout(stats)
+        # Metrics
+        grid = QHBoxLayout()
+        grid.setSpacing(16)
+        self.m_moved = self._metric(grid, "Moved off system drive")
+        self.m_movable = self._metric(grid, "Can be moved")
+        self.m_clean = self._metric(grid, "Rebuildable caches")
+        self.m_links = self._metric(grid, "Links")
+        self.body.addLayout(grid)
 
-        self.top_card = Card(padding=18, spacing=4)
-        head = QHBoxLayout()
-        t = QLabel("Biggest folders on the system drive")
-        t.setObjectName("SectionTitle")
-        head.addWidget(t)
-        head.addStretch(1)
-        see = button("See all", flat=True)
-        see.clicked.connect(lambda: state.navigate.emit("scan"))
-        head.addWidget(see)
-        self.top_card.add(head)
+        # Largest + drives
+        cols = QHBoxLayout()
+        cols.setSpacing(16)
+        self.top_card = Card((0, 16, 0, 8), 0)
+        view_all = button("View all", variant="link")
+        view_all.clicked.connect(lambda: state.navigate.emit("scan"))
+        self.top_card.add(hbox(label("Largest folders on the system drive", "section"), None, view_all,
+                               margins=(20, 0, 20, 10)))
         self.top_list = QVBoxLayout()
-        self.top_list.setSpacing(2)
+        self.top_list.setSpacing(0)
         self.top_card.add(self.top_list)
-        self.body.addWidget(self.top_card)
+        cols.addWidget(self.top_card, 3)
+        self.drive_card = Card((20, 16, 20, 16), 14)
+        self.drive_card.add(label("Drives", "section"))
+        self.drive_list = QVBoxLayout()
+        self.drive_list.setSpacing(16)
+        self.drive_card.add(self.drive_list)
+        self.drive_card.lay.addStretch(1)
+        cols.addWidget(self.drive_card, 2)
+        self.body.addLayout(cols)
         self.body.addStretch(1)
 
         self.listen(state.items_changed, self.refresh)
-        self.listen(state.operation_done, lambda _: self.refresh_drives())
-        self.refresh_drives()
+        self.listen(state.operation_done, self._after_op)
         self.refresh()
 
-    def _stat(self, row: QHBoxLayout, glyph: str, caption: str, color: str):
-        card = Card(padding=16, spacing=4)
-        top = QHBoxLayout()
-        top.addWidget(GlyphLabel(glyph, 13, color))
-        top.addStretch(1)
-        card.add(top)
-        value = QLabel("-")
-        value.setObjectName("StatValue")
+    def _metric(self, row: QHBoxLayout, caption: str):
+        card = Card((18, 16, 18, 16), 4)
+        card.add(label(caption, "label"))
+        value = label("—", "value")
         card.add(value)
-        card.add(muted(caption))
+        sub = label("", "caption")
+        card.add(sub)
         row.addWidget(card, 1)
-        return value
+        return value, sub
 
-    def refresh_drives(self) -> None:
-        while self.drives.count():
-            w = self.drives.takeAt(0).widget()
-            if w:
-                w.deleteLater()
-        drives = list_drives()
-        for idx, d in enumerate(drives):
-            card = Card(padding=16, spacing=8)
-            top = QHBoxLayout()
-            top.addWidget(GlyphLabel(Glyph.DRIVE, 15, theme.current().accent))
-            name = QLabel(f"<b>{d.letter}</b>  {html.escape(d.label or d.type_name.title() + ' drive')}")
-            name.setStyleSheet("font-size: 11.5pt;")
-            top.addWidget(name, 1)
-            if d.is_system:
-                top.addWidget(Chip("System", theme.current().accent))
-            card.add(top)
-            bar = UsageBar(height=10)
-            bar.set_ratio(d.used / d.total if d.total else 0)
-            card.add(bar)
-            card.add(muted(f"{human_size(d.free)} free of {human_size(d.total)}  -  {d.filesystem}", wrap=False))
-            self.drives.addWidget(card, idx // 3, idx % 3)
+    def _after_op(self, _):
+        self.refresh()
 
     def refresh(self) -> None:
-        t = self.state.totals()
-        self.stat_moved.setText(human_size(t["moved"]))
-        self.stat_movable.setText(human_size(t["movable"]))
-        self.stat_clean.setText(human_size(t["cleanable"]))
-        self.stat_links.setText("All good" if not t["broken"] else f"{t['broken']} broken")
-        self.stat_links.setStyleSheet(f"color: {theme.current().danger};" if t["broken"] else "")
-        while self.top_list.count():
-            item = self.top_list.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
-        top = [i for i in self.state.sorted_items() if i.status == scanner.ON_SYSTEM and i.size > 0][:6]
-        if not top:
-            self.top_list.addWidget(muted("Scanning..." if self.state.scanning else "Nothing found yet. Run a scan."))
-        for it in top:
-            row = QWidget()
-            h = QHBoxLayout(row)
-            h.setContentsMargins(0, 6, 0, 6)
-            h.addWidget(Avatar(initials(it.name), theme.category_color(it.entry.category if it.entry else "custom"), 32))
-            col = QVBoxLayout()
-            col.setSpacing(0)
-            col.addWidget(QLabel(f"<b>{html.escape(it.name)}</b>"))
-            path = ElidedLabel(it.path)
-            path.setObjectName("Muted")
-            col.addWidget(path)
-            h.addLayout(col, 1)
-            size = QLabel(human_size(it.size))
-            size.setObjectName("BigSize")
-            h.addWidget(size)
-            if not it.entry or it.entry.move:
-                mv = button("Move", Glyph.MOVE)
-                mv.clicked.connect(lambda _=False, i=it: self.state.move(i))
-                h.addWidget(mv)
-            self.top_list.addWidget(row)
-
-    def on_show(self) -> None:
-        self.refresh_drives()
-
-
-# ----------------------------------------------------------------------- scan
-class ItemCard(Card):
-    def __init__(self, state: AppState, item: ScanItem):
-        super().__init__(padding=14, spacing=6)
-        self.state = state
-        self.item = item
         p = theme.current()
-        row = QHBoxLayout()
-        row.setSpacing(14)
-        cat = item.entry.category if item.entry else "custom"
-        row.addWidget(Avatar(initials(item.name), theme.category_color(cat)), 0, Qt.AlignTop)
+        t = self.state.totals()
+        drives = list_drives()
+        sysd = next((d for d in drives if d.is_system), None)
+        clear_layout(self.legend)
+        if sysd:
+            self.sys_title.setText(f"System drive  ({sysd.letter})")
+            self.sys_free.setText(f"{human_size(sysd.free)} free of {human_size(sysd.total)}")
+            movable = min(t["movable"], sysd.used)
+            other = max(sysd.used - movable, 0)
+            self.sys_bar.set_segments([(other, other_used_color()), (movable, p.accent)], sysd.total)
+            for text, color in ((f"Other files  {human_size(other)}", other_used_color()),
+                                (f"Movable folders  {human_size(movable)}", p.accent),
+                                (f"Free  {human_size(sysd.free)}", p.track)):
+                self.legend.addLayout(self._legend_item(text, color))
+            self.legend.addStretch(1)
+            if t["movable"] > 0:
+                gain = t["movable"] / max(sysd.free, 1) * 100
+                self.reco.setText(f"Moving the folders DriveShift found would free <b>{human_size(t['movable'])}</b>"
+                                  f" on {sysd.letter}" + (f", {gain:.0f}% more free space." if gain >= 1 else "."))
+            else:
+                self.reco.setText("Scanning for movable folders..." if self.state.scanning
+                                  else "Nothing left to move. Your system drive is in good shape.")
+        self.m_moved[0].setText(human_size(t["moved"]))
+        self.m_moved[1].setText(f"{t['moved_count']} folder(s) linked")
+        self.m_movable[0].setText(human_size(t["movable"]))
+        self.m_movable[1].setText(f"{t['movable_count']} folder(s)")
+        self.m_clean[0].setText(human_size(t["cleanable"]))
+        self.m_clean[1].setText("Safe to delete, rebuilt when needed")
+        self.m_links[0].setText("Healthy" if not t["broken"] else f"{t['broken']} broken")
+        self.m_links[0].setStyleSheet(f"color: {p.danger};" if t["broken"] else "")
+        self.m_links[1].setText(f"{t['moved_count']} active")
 
-        col = QVBoxLayout()
-        col.setSpacing(3)
-        title_row = QHBoxLayout()
-        title_row.setSpacing(8)
-        title = QLabel(item.name)
-        title.setObjectName("ItemTitle")
-        title_row.addWidget(title)
-        title_row.addWidget(status_chip(item))
-        if item.entry and item.entry.risk != "low":
-            title_row.addWidget(risk_chip(item.entry.risk))
-        if not item.entry:
-            title_row.addWidget(Chip("Custom", p.muted))
-        title_row.addStretch(1)
-        col.addLayout(title_row)
-        path = ElidedLabel(item.path + (f"   ->   {item.link_target}" if item.link_target else ""))
-        path.setObjectName("Muted")
-        col.addWidget(path)
-        desc = []
-        if item.entry:
-            desc.append(item.entry.description)
-            if item.entry.tip:
-                desc.append(f"Tip: {item.entry.tip}")
-        if desc:
-            d = muted(" ".join(desc))
-            d.setStyleSheet("font-size: 9pt;")
-            col.addWidget(d)
-        row.addLayout(col, 1)
+        clear_layout(self.top_list)
+        top = [i for i in self.state.sorted_items() if i.status == scanner.ON_SYSTEM and i.size > 0][:5]
+        if not top:
+            self.top_list.addWidget(label("Measuring folders..." if self.state.scanning else "No large folders found.",
+                                          "secondary"))
+        for i, it in enumerate(top):
+            if i:
+                d = divider()
+                self.top_list.addWidget(d)
+            self.top_list.addWidget(self._top_row(it))
 
-        right = QVBoxLayout()
-        right.setSpacing(6)
-        measured = item.key in state.measured
-        size = QLabel(human_size(item.size) if (measured or item.size) else "measuring...")
-        size.setObjectName("BigSize" if (measured or item.size) else "Muted")
-        size.setAlignment(Qt.AlignRight)
-        right.addWidget(size)
-        btns = QHBoxLayout()
-        btns.setSpacing(6)
-        btns.addStretch(1)
-        self._buttons(btns)
-        right.addLayout(btns)
-        row.addLayout(right)
-        self.add(row)
+        clear_layout(self.drive_list)
+        for d in drives:
+            name = label(f"{d.letter}  {d.label or d.type_name.title()}", "strong")
+            bar = StorageBar(6)
+            ratio = d.used / d.total if d.total else 0
+            color = p.danger if ratio > 0.9 else p.accent if d.is_system else other_used_color()
+            bar.set_segments([(d.used, color)], d.total)
+            self.drive_list.addLayout(vbox(hbox(name, None, label(f"{human_size(d.free)} free", "caption")), bar,
+                                           spacing=8))
 
-    def _buttons(self, lay: QHBoxLayout) -> None:
-        it, st = self.item, self.state
+    @staticmethod
+    def _legend_item(text: str, color: str) -> QHBoxLayout:
+        sw = QFrame()
+        sw.setFixedSize(10, 10)
+        sw.setStyleSheet(f"background: {color}; border-radius: 3px;")
+        return hbox(sw, label(text, "secondary"), spacing=8)
+
+    def _top_row(self, it: ScanItem) -> QWidget:
+        row = QFrame()
+        row.setObjectName("Row")
+        lay = QHBoxLayout(row)
+        lay.setContentsMargins(20, 10, 20, 10)
+        lay.setSpacing(12)
+        lay.addWidget(CategoryIcon(it.entry.category if it.entry else ""))
+        path = ElidedLabel(it.path, "caption")
+        lay.addLayout(vbox(label(it.name, "strong"), path, spacing=2), 1)
+        size = label(human_size(it.size), "size")
+        size.setMinimumWidth(70)
+        size.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        lay.addWidget(size)
+        if not it.entry or it.entry.move:
+            mv = button("Move")
+            mv.clicked.connect(lambda _=False, i=it: self.state.move(i))
+            lay.addWidget(mv)
+        else:
+            spacer = QWidget()
+            spacer.setFixedWidth(64)
+            lay.addWidget(spacer)
+        return row
+
+
+# =================================================================== Folders
+class FolderRow(QFrame):
+    clicked = Signal(object)
+    activated = Signal(object)
+
+    def __init__(self, item: ScanItem, measured: bool, selected: bool):
+        super().__init__()
+        self.item = item
+        self.setObjectName("Row")
+        self.setProperty("selected", selected)
+        self.setCursor(Qt.PointingHandCursor)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(12, 9, 16, 9)
+        lay.setSpacing(12)
+        lay.addWidget(CategoryIcon(item.entry.category if item.entry else ""))
+        name = label(item.name, "strong")
+        path = ElidedLabel(item.path, "caption")
+        lay.addLayout(vbox(name, path, spacing=2), 1)
+        text, st = item_status(item)
+        status = StatusText(text, st)
+        status.setFixedWidth(150)
+        lay.addWidget(status)
+        size = label(human_size(item.size) if measured else "—", "size" if measured else "caption")
+        size.setFixedWidth(80)
+        size.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        lay.addWidget(size)
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self.clicked.emit(self.item)
+        super().mousePressEvent(e)
+
+    def mouseDoubleClickEvent(self, e):
+        self.activated.emit(self.item)
+
+
+class Inspector(QFrame):
+    def __init__(self, state: AppState):
+        super().__init__()
+        self.state = state
+        self.setObjectName("Card")
+        self.setFixedWidth(340)
+        self.lay = QVBoxLayout(self)
+        self.lay.setContentsMargins(20, 20, 20, 20)
+        self.lay.setSpacing(16)
+        self.show_item(None)
+
+    def show_item(self, it: ScanItem | None) -> None:
+        clear_layout(self.lay)
+        p = theme.current()
+        if it is None:
+            self.lay.addWidget(EmptyState("folder", "No folder selected",
+                                          "Select a folder to see where it is, what uses it and what you can do."))
+            self.lay.addStretch(1)
+            return
         entry = it.entry
-        more = QPushButton("...")
-        more.setFixedWidth(34)
-        more.setCursor(Qt.PointingHandCursor)
-        menu = QMenu(more)
-        menu.addAction("Open folder", lambda: open_in_explorer(it.path))
+        cat = self.state.catalog.category_name(entry.category) if entry else "Custom folder"
+        self.lay.addLayout(hbox(CategoryIcon(entry.category if entry else "", 40),
+                                vbox(label(it.name, "section", wrap=True), label(cat, "caption"), spacing=2),
+                                spacing=12))
+        measured = it.key in self.state.measured or not self.state.scanning
+        text, st = item_status(it)
+        self.lay.addLayout(hbox(vbox(label("Size", "label"), label(human_size(it.size) if measured else "—", "value"),
+                                     spacing=2), None,
+                                vbox(label("Status", "label"), StatusText(text, st), spacing=6)))
+        self.lay.addWidget(divider())
+        self._path_field("Location", it.path)
         if it.link_target:
-            menu.addAction("Open relocated folder", lambda: open_in_explorer(it.link_target))
-        if not entry and os.path.normcase(it.path) in map(os.path.normcase, st.custom_paths):
-            menu.addAction("Remove from list", lambda: st.remove_custom_path(it.path))
-        if it.status == scanner.ON_SYSTEM:
-            if not entry or entry.move:
-                b = button("Move", Glyph.MOVE, primary=True)
-                b.clicked.connect(lambda: st.move(it))
-                lay.addWidget(b)
-            if entry and entry.clean_safe:
-                b = button("Clean", Glyph.DELETE)
-                b.setToolTip("Permanently delete the contents (asks for confirmation)")
-                b.clicked.connect(lambda: st.clean([it]))
-                lay.addWidget(b)
+            self._path_field("Stored on", it.link_target)
+        if entry:
+            if entry.description:
+                self.lay.addWidget(label(entry.description, "secondary", wrap=True))
+            details = []
+            if entry.processes:
+                details.append(("Close before moving", ", ".join(entry.processes[:6])))
+            details.append(("Risk", RISK_TEXT.get(entry.risk, entry.risk)))
+            for k, v in details:
+                self.lay.addLayout(vbox(label(k, "label"), label(v, wrap=True), spacing=3))
+            if entry.tip:
+                self.lay.addWidget(Callout(entry.tip, "info", "sparkles"))
+        self.lay.addStretch(1)
+        self.lay.addLayout(self._actions(it))
+
+    def _path_field(self, caption: str, path: str) -> None:
+        val = ElidedLabel(path)
+        copy = button("", "copy", "ghost", icon_only=True, tooltip="Copy path")
+        copy.setFixedSize(26, 26)
+        copy.clicked.connect(lambda: QGuiApplication.clipboard().setText(path))
+        opn = button("", "external", "ghost", icon_only=True, tooltip="Open in File Explorer")
+        opn.setFixedSize(26, 26)
+        opn.clicked.connect(lambda: open_in_explorer(path))
+        self.lay.addLayout(vbox(label(caption, "label"), hbox(val, copy, opn, spacing=2), spacing=3))
+
+    def _actions(self, it: ScanItem) -> QVBoxLayout:
+        st, entry = self.state, it.entry
+        lay = QVBoxLayout()
+        lay.setSpacing(8)
+        if it.status == scanner.ON_SYSTEM and (not entry or entry.move):
+            b = button("Move to another drive", "move", "primary")
+            b.clicked.connect(lambda: st.move(it))
+            lay.addWidget(b)
+        elif it.status == scanner.ON_SYSTEM and entry and not entry.move:
+            lay.addWidget(label("This folder should not be relocated. You can clean it instead.", "caption", wrap=True))
         elif it.status == scanner.LINKED:
-            b = button("Move back", Glyph.UNDO)
+            b = button("Move back to original drive", "undo")
             b.clicked.connect(lambda: st.restore_item(it))
             lay.addWidget(b)
-            if entry and entry.clean_safe:
-                menu.addAction("Clean contents...", lambda: st.clean([it]))
         elif it.status == scanner.BROKEN:
-            b = button("Repair", Glyph.REPAIR)
+            b = button("Repair on the Links page", "wrench", "primary")
             b.clicked.connect(lambda: st.navigate.emit("links"))
             lay.addWidget(b)
-        more.setMenu(menu)
-        lay.addWidget(more)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        if entry and entry.clean_safe and it.status in (scanner.ON_SYSTEM, scanner.LINKED):
+            c = button("Clean...", "trash")
+            c.setToolTip("Permanently delete the contents. You will be asked to confirm.")
+            c.clicked.connect(lambda: st.clean([it]))
+            row.addWidget(c, 1)
+        if not entry and os.path.normcase(it.path) in map(os.path.normcase, st.custom_paths):
+            r = button("Remove from list", variant="ghost")
+            r.clicked.connect(lambda: st.remove_custom_path(it.path))
+            row.addWidget(r, 1)
+        if row.count():
+            lay.addLayout(row)
+        return lay
 
 
 class ScanPage(Page):
     def __init__(self, state: AppState):
-        super().__init__(state, "Scan", "Known space-heavy folders found on this PC. Moving leaves a link behind, "
-                                        "so programs keep working.")
-        add = button("Add folder...", Glyph.ADD)
+        super().__init__(state, "Folders", "Large folders found on this PC. Moving one leaves a link behind, so "
+                                           "programs keep working.", scroll=False)
+        add = button("Add folder", "folder-plus")
         add.clicked.connect(self._add_folder)
         self.actions.addWidget(add)
-        self.scan_btn = button("Rescan", Glyph.REFRESH, primary=True)
+        self.scan_btn = button("Rescan", "refresh")
         self.scan_btn.clicked.connect(state.start_scan)
         self.actions.addWidget(self.scan_btn)
 
-        self.summary = Banner("", "info", Glyph.SPARKLE)
-        self.body.addWidget(self.summary)
-
-        filters = QHBoxLayout()
-        self.search = QLineEdit()
-        self.search.setPlaceholderText("Search by name or path")
-        self.search.setClearButtonEnabled(True)
+        bar = QHBoxLayout()
+        bar.setSpacing(10)
+        self.search = SearchField("Search folders")
+        self.search.setFixedWidth(260)
         self.search.textChanged.connect(self._schedule)
-        filters.addWidget(self.search, 2)
+        bar.addWidget(self.search)
+        self.view = Segmented([("system", "On system drive"), ("moved", "Moved"), ("all", "All")])
+        self.view.changed.connect(self._schedule)
+        bar.addWidget(self.view)
         self.category = QComboBox()
         self.category.addItem("All categories", "")
         for key, name in state.catalog.categories.items():
             self.category.addItem(name, key)
         self.category.addItem("Custom folders", "custom")
+        self.category.setMinimumWidth(170)
         self.category.currentIndexChanged.connect(self._schedule)
-        filters.addWidget(self.category, 1)
-        self.view = QComboBox()
-        for label, key in [("On system drive", "system"), ("Moved", "moved"), ("Everything found", "all")]:
-            self.view.addItem(label, key)
-        self.view.currentIndexChanged.connect(self._schedule)
-        filters.addWidget(self.view, 1)
-        self.small = QCheckBox("Show small (< 50 MB)")
-        self.small.toggled.connect(self._schedule)
-        filters.addWidget(self.small)
-        self.body.addLayout(filters)
+        bar.addWidget(self.category)
+        bar.addStretch(1)
+        self.summary = label("", "secondary")
+        bar.addWidget(self.summary)
+        self.body.addLayout(bar)
 
-        self.list = QVBoxLayout()
-        self.list.setSpacing(10)
-        self.body.addLayout(self.list)
-        self.body.addStretch(1)
+        split = QHBoxLayout()
+        split.setSpacing(16)
+        self.list_card = Card((6, 6, 6, 6), 0)
+        head = QHBoxLayout()
+        head.setContentsMargins(56, 6, 22, 8)
+        head.setSpacing(12)
+        head.addWidget(label("NAME", "th"), 1)
+        s = label("STATUS", "th")
+        s.setFixedWidth(150)
+        head.addWidget(s)
+        z = label("SIZE", "th")
+        z.setFixedWidth(80)
+        z.setAlignment(Qt.AlignRight)
+        head.addWidget(z)
+        self.list_card.add(head)
+        self.list_card.add(divider())
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.NoFrame)
+        holder = QWidget()
+        self.rows = QVBoxLayout(holder)
+        self.rows.setContentsMargins(0, 6, 4, 6)
+        self.rows.setSpacing(2)
+        area.setWidget(holder)
+        self.list_card.add(area, 1)
+        split.addWidget(self.list_card, 1)
+        self.inspector = Inspector(state)
+        split.addWidget(self.inspector)
+        self.body.addLayout(split, 1)
 
+        self.selected: str | None = None
+        self.show_small = False
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self.rebuild)
         self.listen(state.items_changed, self._schedule)
         self.listen(state.scan_started, self._scan_state)
         self.listen(state.scan_finished, self._scan_state)
+        self._scan_state()
 
     def _schedule(self, *_):
-        self._timer.start(120)
+        self._timer.start(100)
 
     def _scan_state(self):
         self.scan_btn.setEnabled(not self.state.scanning)
-        self.scan_btn.setText("  Scanning..." if self.state.scanning else "  Rescan")
+        self.scan_btn.setText("Scanning..." if self.state.scanning else "Rescan")
         self._schedule()
 
     def _add_folder(self):
-        folder = QFileDialog.getExistingDirectory(self, "Pick any folder to measure and move")
+        folder = QFileDialog.getExistingDirectory(self, "Choose a folder to measure and move")
         if folder:
-            self.state.add_custom_path(os.path.normpath(folder))
+            path = os.path.normpath(folder)
+            self.state.add_custom_path(path)
+            self.selected = os.path.normcase(path)
+            self.view.set_value("all")
             self.state.start_scan()
 
-    def rebuild(self):
-        while self.list.count():
-            w = self.list.takeAt(0).widget()
-            if w:
-                w.deleteLater()
+    def _select(self, item: ScanItem):
+        self.selected = item.key
+        for i in range(self.rows.count()):
+            w = self.rows.itemAt(i).widget()
+            if isinstance(w, FolderRow):
+                w.setProperty("selected", w.item.key == item.key)
+                w.style().unpolish(w)
+                w.style().polish(w)
+        self.inspector.show_item(item)
+
+    def _activate(self, item: ScanItem):
+        if item.status == scanner.ON_SYSTEM and (not item.entry or item.entry.move):
+            self.state.move(item)
+        elif item.status == scanner.LINKED:
+            self.state.restore_item(item)
+
+    def _filtered(self) -> tuple[list[ScanItem], int]:
         q = self.search.text().strip().lower()
         cat = self.category.currentData()
-        view = self.view.currentData()
-        shown = 0
-        hidden_small = 0
+        view = self.view.value()
+        out, small = [], 0
         for it in self.state.sorted_items():
             if view == "system" and it.status not in (scanner.ON_SYSTEM, scanner.BROKEN):
                 continue
@@ -379,137 +547,133 @@ class ScanPage(Page):
             if q and q not in it.name.lower() and q not in it.path.lower():
                 continue
             measured = it.key in self.state.measured or not self.state.scanning
-            if measured and it.size < SMALL and not self.small.isChecked() and it.entry \
-                    and it.status == scanner.ON_SYSTEM:
-                hidden_small += 1
+            if measured and it.size < SMALL and it.entry and it.status == scanner.ON_SYSTEM and not self.show_small:
+                small += 1
                 continue
-            self.list.addWidget(ItemCard(self.state, it))
-            shown += 1
-        if not shown:
-            self.list.addWidget(muted("Scanning..." if self.state.scanning else "Nothing matches these filters."))
-        t = self.state.totals()
-        text = (f"<b>{human_size(t['movable'])}</b> could be moved off the system drive "
-                f"({t['movable_count']} folders). <b>{human_size(t['moved'])}</b> already moved "
-                f"({t['moved_count']} links).")
-        if hidden_small:
-            text += f" {hidden_small} small folders hidden."
-        if self.state.scanning:
-            text = "Scanning... " + text
-        self.summary.set_text(text)
+            out.append(it)
+        return out, small
+
+    def rebuild(self):
+        clear_layout(self.rows)
+        items, small = self._filtered()
+        for it in items:
+            measured = it.key in self.state.measured or not self.state.scanning
+            row = FolderRow(it, measured, it.key == self.selected)
+            row.clicked.connect(self._select)
+            row.activated.connect(self._activate)
+            self.rows.addWidget(row)
+        if not items:
+            if self.state.scanning:
+                self.rows.addWidget(EmptyState("search", "Scanning", "Looking for large folders on this PC."))
+            else:
+                self.rows.addWidget(EmptyState("inbox", "No folders match", "Try another filter or search term."))
+        if small or self.show_small:
+            more = button(f"Show {small} smaller folders" if not self.show_small else "Hide small folders",
+                          variant="link")
+            more.clicked.connect(self._toggle_small)
+            self.rows.addLayout(hbox(more, None, margins=(12, 8, 0, 4)))
+        self.rows.addStretch(1)
+        total = sum(i.size for i in items)
+        self.summary.setText(f"{len(items)} folders  ·  {human_size(total)}")
+        sel = self.state.items.get(self.selected) if self.selected else None
+        self.inspector.show_item(sel)
+
+    def _toggle_small(self):
+        self.show_small = not self.show_small
+        self.rebuild()
 
 
-# ---------------------------------------------------------------------- links
+# ===================================================================== Links
 class LinksPage(Page):
-    COLS = ["", "Original path", "Relocated to", "Type", "State"]
+    COLS = ["Status", "Folder", "Stored on", "Type"]
 
     def __init__(self, state: AppState):
-        super().__init__(state, "Links", "Every relocation DriveShift made, checked for problems. Broken links "
-                                         "can be repaired here.", scroll=False)
-        scan_btn = button("Find broken links in a folder...", Glyph.SCAN)
-        scan_btn.clicked.connect(self._scan_folder)
-        self.actions.addWidget(scan_btn)
-        verify_btn = button("Verify now", Glyph.SHIELD, primary=True)
+        super().__init__(state, "Links", "Every relocated folder, checked to make sure programs still reach their "
+                                         "data.", scroll=False)
+        find = button("Find broken links", "search")
+        find.setToolTip("Search a folder (4 levels deep) for links whose target is missing")
+        find.clicked.connect(self._scan_folder)
+        self.actions.addWidget(find)
+        verify_btn = button("Verify", "shield-check")
         verify_btn.clicked.connect(self.refresh)
         self.actions.addWidget(verify_btn)
-        self.summary = Banner("", "ok")
+
+        self.summary = Callout("", "ok")
         self.body.addWidget(self.summary)
-        self.table = QTableWidget(0, len(self.COLS))
-        self.table.setHorizontalHeaderLabels(self.COLS)
-        self.table.verticalHeader().setVisible(False)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.table.setShowGrid(False)
-        self.table.setTextElideMode(Qt.ElideMiddle)
-        self.table.setWordWrap(False)
-        self.table.setAlternatingRowColors(True)
-        hh = self.table.horizontalHeader()
-        hh.setSectionResizeMode(0, QHeaderView.Fixed)
-        self.table.setColumnWidth(0, 36)
-        hh.setSectionResizeMode(1, QHeaderView.Stretch)
-        hh.setSectionResizeMode(2, QHeaderView.Stretch)
-        hh.setSectionResizeMode(3, QHeaderView.ResizeToContents)
-        hh.setSectionResizeMode(4, QHeaderView.ResizeToContents)
-        self.table.itemSelectionChanged.connect(self._sel_changed)
-        self.body.addWidget(self.table, 1)
-        row = QHBoxLayout()
-        self.repair_btn = button("Repair", Glyph.REPAIR, primary=True)
+        tools = QHBoxLayout()
+        tools.setSpacing(8)
+        self.count = label("", "secondary")
+        tools.addWidget(self.count)
+        tools.addStretch(1)
+        self.open_btn = button("Open", "external", "ghost")
+        self.open_menu = QMenu(self.open_btn)
+        self.open_btn.setMenu(self.open_menu)
+        self.restore_btn = button("Move back", "undo")
+        self.restore_btn.clicked.connect(self._restore)
+        self.repair_btn = button("Repair", "wrench", "primary")
         self.repair_menu = QMenu(self.repair_btn)
         self.repair_btn.setMenu(self.repair_menu)
-        self.restore_btn = button("Move back", Glyph.UNDO)
-        self.restore_btn.clicked.connect(self._restore)
-        self.open_src = button("Open original", Glyph.OPEN)
-        self.open_src.clicked.connect(lambda: self._open(0))
-        self.open_dst = button("Open relocated", Glyph.FOLDER)
-        self.open_dst.clicked.connect(lambda: self._open(1))
-        for b in (self.repair_btn, self.restore_btn, self.open_src, self.open_dst):
-            row.addWidget(b)
-        row.addStretch(1)
-        self.body.addLayout(row)
-        self.statuses: list[verify.LinkStatus] = []
+        for b in (self.open_btn, self.restore_btn, self.repair_btn):
+            tools.addWidget(b)
+        self.body.addLayout(tools)
+        self.table = make_table(self.COLS, stretch=[1, 2])
+        self.table.itemSelectionChanged.connect(self._sel_changed)
+        self.body.addWidget(self.table, 1)
+        self.empty = EmptyState("link", "No relocated folders yet",
+                                "Folders you move from the Folders page appear here, so you can verify, repair or "
+                                "undo them.")
+        self.body.addWidget(self.empty, 1)
+        self.rows: list[verify.LinkStatus] = []
         self.extra: list[verify.LinkStatus] = []
         self.listen(state.operation_done, lambda _: self.refresh())
         self.listen(state.scan_finished, self.refresh)
-        self._sel_changed()
+        self.refresh()
 
     def on_show(self) -> None:
         self.refresh()
 
     def refresh(self) -> None:
-        self.statuses = verify.verify_all()
-        known = {os.path.normcase(s.source) for s in self.statuses}
-        # Links found by the scan that DriveShift did not create (e.g. made by hand
-        # earlier). They can still be verified and moved back.
+        statuses = verify.verify_all()
+        known = {os.path.normcase(s.source) for s in statuses}
         for it in self.state.items.values():
             if it.status in (scanner.LINKED, scanner.BROKEN) and os.path.normcase(it.path) not in known:
                 st = verify.check(it.path, it.link_target)
                 st.entry_id = it.entry.id if it.entry else ""
                 st.external = True
-                self.statuses.append(st)
+                statuses.append(st)
                 known.add(os.path.normcase(it.path))
         self.extra = [e for e in self.extra if os.path.normcase(e.source) not in known and os.path.lexists(e.source)]
-        rows = self.statuses + self.extra
-        self.table.setRowCount(len(rows))
-        p = theme.current()
-        for r, st in enumerate(rows):
+        self.rows = statuses + self.extra
+        self.table.setRowCount(len(self.rows))
+        for r, st in enumerate(self.rows):
             ok = st.state in (verify.HEALTHY, verify.UNTRACKED) and os.path.isdir(st.actual_target or st.target)
-            glyph = QTableWidgetItem(Glyph.CHECK if ok else Glyph.WARNING)
-            glyph.setFont(glyph_font(11))
-            glyph.setForeground(QColor(p.success if ok else p.danger))
-            glyph.setTextAlignment(Qt.AlignCenter)
-            self.table.setItem(r, 0, glyph)
+            status = QTableWidgetItem(dot_icon("ok" if ok else "danger"),
+                                      "Working" if ok else verify.DESCRIPTIONS.get(st.state, st.state).split(" (")[0])
+            status.setToolTip(st.description)
+            self.table.setItem(r, 0, status)
             self.table.setItem(r, 1, QTableWidgetItem(st.source))
             self.table.setItem(r, 2, QTableWidgetItem(st.target or st.actual_target))
-            self.table.setItem(r, 3, QTableWidgetItem(st.link_type or "-"))
-            self.table.setItem(r, 4, QTableWidgetItem(st.description))
-            for c in range(1, 5):
+            kind = (st.link_type or "-").capitalize() + ("  ·  external" if st.external else "")
+            self.table.setItem(r, 3, QTableWidgetItem(kind))
+            for c in (1, 2):
                 self.table.item(r, c).setToolTip(self.table.item(r, c).text())
-        bad = [s for s in rows if s.state not in (verify.HEALTHY, verify.UNTRACKED)]
-        if not rows:
-            self._banner("No relocations yet. Move a folder from the Scan page and it will be tracked here.", "info")
-        elif bad:
-            self._banner(f"<b>{len(bad)} problem(s) found.</b> Select a row and use Repair.", "danger")
+        bad = [s for s in self.rows if s.state not in (verify.HEALTHY, verify.UNTRACKED)]
+        has = bool(self.rows)
+        self.table.setVisible(has)
+        self.empty.setVisible(not has)
+        self.summary.setVisible(has)
+        self.count.setVisible(has)
+        self.count.setText(f"{len(self.rows)} link(s)")
+        if bad:
+            self.summary.set(f"<b>{len(bad)} link(s) need attention.</b> Select one and choose Repair.", "danger")
         else:
-            self._banner(f"<b>All {len(rows)} link(s) work.</b> Programs reading the original paths reach the "
-                         "relocated data.", "ok")
+            self.summary.set(f"<b>All links are working.</b> Programs that open the original paths reach the "
+                             f"relocated data.", "ok")
         self._sel_changed()
 
-    def _banner(self, text: str, kind: str) -> None:
-        self.summary.setProperty("kind", kind)
-        self.summary.style().unpolish(self.summary)
-        self.summary.style().polish(self.summary)
-        p = theme.current()
-        self.summary.icon.set_color({"ok": p.success, "danger": p.danger}.get(kind, p.accent))
-        self.summary.icon.setText({"ok": Glyph.CHECK, "danger": Glyph.WARNING}.get(kind, Glyph.INFO))
-        self.summary.set_text(text)
-
     def _current(self) -> verify.LinkStatus | None:
-        rows = self.table.selectionModel().selectedRows() if self.table.selectionModel() else []
-        if not rows:
-            return None
-        all_rows = self.statuses + self.extra
-        idx = rows[0].row()
-        return all_rows[idx] if idx < len(all_rows) else None
+        rows = self.table.selectionModel().selectedRows()
+        return self.rows[rows[0].row()] if rows and rows[0].row() < len(self.rows) else None
 
     def _sel_changed(self) -> None:
         st = self._current()
@@ -519,35 +683,36 @@ class LinksPage(Page):
                                        lambda a=action, s=st: self.state.repair(
                                            s.source, s.target, a, verify.DESCRIPTIONS.get(s.state, ""), s.entry_id))
         self.repair_btn.setEnabled(bool(st and st.repairs))
-        tracked = st is not None and st in self.statuses
-        self.restore_btn.setEnabled(bool(tracked and st.state in (verify.HEALTHY, verify.WRONG_TARGET,
-                                                                  verify.LINK_MISSING)))
-        self.open_src.setEnabled(st is not None)
-        self.open_dst.setEnabled(st is not None)
+        self.restore_btn.setEnabled(bool(st and st.state in (verify.HEALTHY, verify.WRONG_TARGET,
+                                                             verify.LINK_MISSING) and st not in self.extra))
+        self.open_menu.clear()
+        if st:
+            self.open_menu.addAction("Original location", lambda: self._open(st.source))
+            self.open_menu.addAction("Relocated data", lambda: self._open(st.target or st.actual_target))
+        self.open_btn.setEnabled(st is not None)
 
     def _restore(self) -> None:
         st = self._current()
-        if not st:
-            return
-        entry = self.state.catalog.by_id(st.entry_id) if st.entry_id else None
-        self.state.restore(st.source, st.target, entry.name if entry else "", entry.processes if entry else [],
-                           st.entry_id, st.history_id)
-
-    def _open(self, which: int) -> None:
-        st = self._current()
         if st:
-            path = st.source if which == 0 else (st.target or st.actual_target)
-            if os.path.exists(path):
-                open_in_explorer(path)
-            else:
-                QMessageBox.information(self, APP_NAME, f"{path} does not exist.")
+            entry = self.state.catalog.by_id(st.entry_id) if st.entry_id else None
+            self.state.restore(st.source, st.target, entry.name if entry else "",
+                               entry.processes if entry else [], st.entry_id, st.history_id)
+
+    def _open(self, path: str) -> None:
+        if path and os.path.exists(path):
+            open_in_explorer(path)
+        else:
+            QMessageBox.information(self, APP_NAME, f"{path} does not exist.")
 
     def _scan_folder(self) -> None:
-        folder = QFileDialog.getExistingDirectory(self, "Search this folder (4 levels deep) for links",
+        folder = QFileDialog.getExistingDirectory(self, "Search this folder for broken links",
                                                   os.environ.get("USERPROFILE", ""))
         if not folder:
             return
-        self._banner("Searching for links...", "info")
+        from .workers import FuncWorker
+
+        self.summary.set("Searching for links...", "info")
+        self.summary.setVisible(True)
         self._worker = FuncWorker(verify.scan_folder_for_links, folder, 4, parent=self)
         self._worker.result.connect(self._scan_done)
         self._worker.start()
@@ -556,46 +721,37 @@ class LinksPage(Page):
         self.extra = found
         self.refresh()
         broken = sum(1 for f in found if f.state == verify.TARGET_MISSING)
-        self._banner(f"Found {len(found)} link(s) not made by DriveShift; {broken} broken. "
-                     "Broken ones can be removed with Repair.", "danger" if broken else "info")
+        self.summary.set(f"Found {len(found)} link(s) not created by DriveShift, {broken} broken. "
+                         "Broken links can be removed with Repair.", "danger" if broken else "info")
 
 
-# -------------------------------------------------------------------- history
+# =================================================================== History
 class HistoryPage(Page):
-    COLS = ["When", "Operation", "Status", "Size", "Path", "Details"]
+    COLS = ["Date", "Action", "Folder", "Size", "Result"]
 
     def __init__(self, state: AppState):
         super().__init__(state, "History", "Every operation DriveShift performed, newest first.", scroll=False)
-        log_btn = button("Open log file", Glyph.OPEN)
+        log_btn = button("Open log file", "file-text")
         log_btn.clicked.connect(lambda: open_in_explorer(history_path()) if os.path.exists(history_path())
-                                else QMessageBox.information(self, APP_NAME, "No operations yet."))
+                                else None)
         self.actions.addWidget(log_btn)
-        self.table = QTableWidget(0, len(self.COLS))
-        self.table.setHorizontalHeaderLabels(self.COLS)
-        self.table.verticalHeader().setVisible(False)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.table.setShowGrid(False)
-        self.table.setTextElideMode(Qt.ElideMiddle)
-        self.table.setWordWrap(False)
-        self.table.setAlternatingRowColors(True)
-        hh = self.table.horizontalHeader()
-        for c in range(4):
-            hh.setSectionResizeMode(c, QHeaderView.ResizeToContents)
-        hh.setSectionResizeMode(4, QHeaderView.Stretch)
-        hh.setSectionResizeMode(5, QHeaderView.Stretch)
+        tools = QHBoxLayout()
+        self.count = label("", "secondary")
+        tools.addWidget(self.count)
+        tools.addStretch(1)
+        self.undo_btn = button("Undo move", "undo")
+        self.undo_btn.clicked.connect(self._undo)
+        tools.addWidget(self.undo_btn)
+        self.body.addLayout(tools)
+        self.table = make_table(self.COLS, stretch=[2])
         self.table.itemSelectionChanged.connect(self._sel)
         self.body.addWidget(self.table, 1)
-        row = QHBoxLayout()
-        self.undo_btn = button("Undo this move", Glyph.UNDO, primary=True)
-        self.undo_btn.clicked.connect(self._undo)
-        row.addWidget(self.undo_btn)
-        row.addStretch(1)
-        self.body.addLayout(row)
+        self.empty = EmptyState("history", "No activity yet", "Moves, undos, repairs and clean-ups are recorded here.")
+        self.body.addWidget(self.empty, 1)
         self.entries: list[history.HistoryEntry] = []
+        self.active: set[str] = set()
         self.listen(state.operation_done, lambda _: self.refresh())
-        self._sel()
+        self.refresh()
 
     def on_show(self) -> None:
         self.refresh()
@@ -603,19 +759,28 @@ class HistoryPage(Page):
     def refresh(self) -> None:
         self.entries = list(reversed(history.load()))
         self.active = {h.id for h in history.active_moves()}
-        p = theme.current()
         self.table.setRowCount(len(self.entries))
+        names = {"move": "Moved", "restore": "Moved back", "repair": "Repaired", "clean": "Cleaned",
+                 "unlink": "Removed link"}
         for r, h in enumerate(self.entries):
-            op = {"move": "Move & link", "restore": "Move back", "repair": "Repair", "clean": "Clean",
-                  "unlink": "Remove link"}.get(h.op, h.op)
-            vals = [h.when, op, h.status, human_size(h.bytes) if h.bytes else "-", h.source, h.message]
+            result_state = {"ok": "ok", "partial": "warn", "cancelled": "muted"}.get(h.status, "danger")
+            result_text = {"ok": "Completed", "partial": "Completed with warnings", "cancelled": "Cancelled",
+                           "failed": "Failed"}.get(h.status, h.status)
+            vals = [h.when, names.get(h.op, h.op), h.source, human_size(h.bytes) if h.bytes else "—"]
             for c, v in enumerate(vals):
                 it = QTableWidgetItem(v)
-                it.setToolTip(v)
                 if c == 2:
-                    it.setForeground(QColor({"ok": p.success, "partial": p.warning, "cancelled": p.muted}
-                                            .get(h.status, p.danger)))
+                    it.setToolTip(f"{h.source}\n{h.message}")
+                if c == 3:
+                    it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 self.table.setItem(r, c, it)
+            res = QTableWidgetItem(dot_icon(result_state), result_text)
+            res.setToolTip(h.message)
+            self.table.setItem(r, 4, res)
+        has = bool(self.entries)
+        self.table.setVisible(has)
+        self.empty.setVisible(not has)
+        self.count.setText(f"{len(self.entries)} operation(s)" if has else "")
         self._sel()
 
     def _selected(self) -> history.HistoryEntry | None:
@@ -624,187 +789,201 @@ class HistoryPage(Page):
 
     def _sel(self) -> None:
         h = self._selected()
-        self.undo_btn.setEnabled(bool(h and h.op == "move" and h.id in getattr(self, "active", set())))
+        ok = bool(h and h.op == "move" and h.id in self.active)
+        self.undo_btn.setEnabled(ok)
+        self.undo_btn.setToolTip("" if ok else "Select a move that is still active")
 
     def _undo(self) -> None:
         h = self._selected()
-        if not h:
-            return
-        entry = self.state.catalog.by_id(h.entry_id) if h.entry_id else None
-        self.state.restore(h.source, h.target, entry.name if entry else "", entry.processes if entry else [],
-                           h.entry_id, h.id)
+        if h:
+            entry = self.state.catalog.by_id(h.entry_id) if h.entry_id else None
+            self.state.restore(h.source, h.target, entry.name if entry else "", entry.processes if entry else [],
+                               h.entry_id, h.id)
 
 
-# ---------------------------------------------------------------------- clean
+# ================================================================== Clean up
 class CleanPage(Page):
     def __init__(self, state: AppState):
-        super().__init__(state, "Clean caches", "Optional. Only caches that programs can rebuild or download again "
-                                                "are listed.")
-        self.body.addWidget(Banner(
-            "<b>Deleting is permanent and never the default.</b> Moving a folder keeps everything and frees the "
-            "same space on the system drive. Clean only what you know you can do without; you will be asked "
-            "to confirm.", "warn"))
+        super().__init__(state, "Clean up", "Empty caches that programs rebuild or download again by themselves.")
+        self.body.addWidget(Callout(
+            "Deleting is permanent and is never done without your confirmation. Moving a folder frees the same "
+            "space on the system drive and keeps everything.", "warn"))
+        self.card = Card((6, 6, 6, 6), 0)
+        head = QHBoxLayout()
+        head.setContentsMargins(12, 6, 22, 8)
+        head.setSpacing(12)
+        self.all_box = QCheckBox()
+        self.all_box.setToolTip("Select all")
+        self.all_box.toggled.connect(self._toggle_all)
+        head.addWidget(self.all_box)
+        head.addSpacing(44)
+        head.addWidget(label("CACHE", "th"), 1)
+        z = label("SIZE", "th")
+        z.setFixedWidth(80)
+        z.setAlignment(Qt.AlignRight)
+        head.addWidget(z)
+        self.card.add(head)
+        self.card.add(divider())
         self.list = QVBoxLayout()
-        self.list.setSpacing(8)
-        self.body.addLayout(self.list)
-        row = QHBoxLayout()
-        self.total = muted("", wrap=False)
-        row.addWidget(self.total)
-        row.addStretch(1)
-        self.go = button("Delete selected...", Glyph.DELETE, danger=True)
-        self.go.clicked.connect(self._clean)
-        row.addWidget(self.go)
-        self.body.addLayout(row)
+        self.list.setContentsMargins(0, 6, 0, 6)
+        self.list.setSpacing(2)
+        self.card.add(self.list)
+        self.body.addWidget(self.card)
         self.body.addStretch(1)
+
+        footer = QFrame()
+        footer.setObjectName("Footer")
+        fl = QHBoxLayout(footer)
+        fl.setContentsMargins(32, 12, 32, 12)
+        self.total = label("", "secondary")
+        fl.addWidget(self.total)
+        fl.addStretch(1)
+        self.go = button("Delete selected", "trash", "danger")
+        self.go.clicked.connect(self._clean)
+        fl.addWidget(self.go)
+        self.add_footer(footer)
         self.checks: list[tuple[QCheckBox, ScanItem]] = []
         self.listen(state.items_changed, self.rebuild)
         self.rebuild()
 
     def rebuild(self) -> None:
-        while self.list.count():
-            w = self.list.takeAt(0).widget()
-            if w:
-                w.deleteLater()
+        keep = {it.key for cb, it in self.checks if cb.isChecked()}
+        clear_layout(self.list)
         self.checks = []
         items = [i for i in self.state.sorted_items() if i.entry and i.entry.clean_safe
                  and i.status in (scanner.ON_SYSTEM, scanner.LINKED, scanner.ELSEWHERE) and i.size > 0]
         for it in items:
-            card = Card(padding=12, spacing=2)
-            h = QHBoxLayout()
+            row = QFrame()
+            row.setObjectName("Row")
+            lay = QHBoxLayout(row)
+            lay.setContentsMargins(12, 9, 16, 9)
+            lay.setSpacing(12)
             cb = QCheckBox()
+            cb.setChecked(it.key in keep)
             cb.toggled.connect(self._update)
-            h.addWidget(cb, 0, Qt.AlignTop)
-            col = QVBoxLayout()
-            col.setSpacing(1)
-            top = QHBoxLayout()
-            title = QLabel(it.name)
-            title.setObjectName("ItemTitle")
-            top.addWidget(title)
-            top.addWidget(status_chip(it))
+            lay.addWidget(cb)
+            lay.addWidget(CategoryIcon(it.entry.category))
+            title = hbox(label(it.name, "strong"), spacing=8)
+            if it.status == scanner.LINKED:
+                title.addWidget(label(f"on {os.path.splitdrive(it.link_target)[0]}", "caption"))
             if it.entry.admin:
-                top.addWidget(Chip("Needs admin", theme.current().accent))
-            top.addStretch(1)
-            col.addLayout(top)
-            path = ElidedLabel(it.link_target or it.path)
-            path.setObjectName("Muted")
-            col.addWidget(path)
-            col.addWidget(muted(it.entry.clean_note))
-            h.addLayout(col, 1)
-            size = QLabel(human_size(it.size))
-            size.setObjectName("BigSize")
-            h.addWidget(size, 0, Qt.AlignTop)
-            card.add(h)
-            self.list.addWidget(card)
+                title.addWidget(label("needs administrator", "caption"))
+            title.addStretch(1)
+            lay.addLayout(vbox(title, label(it.entry.clean_note, "caption", wrap=True), spacing=2), 1)
+            size = label(human_size(it.size), "size")
+            size.setFixedWidth(80)
+            size.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            lay.addWidget(size)
+            row.mousePressEvent = lambda e, c=cb: c.toggle()
+            self.list.addWidget(row)
             self.checks.append((cb, it))
         if not items:
-            self.list.addWidget(muted("Scanning..." if self.state.scanning else "No cleanable caches found."))
+            self.list.addWidget(EmptyState("sparkles", "Nothing to clean" if not self.state.scanning else "Scanning",
+                                           "No rebuildable caches were found." if not self.state.scanning else ""))
+        self._update()
+
+    def _toggle_all(self, on: bool) -> None:
+        for cb, _ in self.checks:
+            cb.blockSignals(True)
+            cb.setChecked(on)
+            cb.blockSignals(False)
         self._update()
 
     def _update(self) -> None:
         sel = [it for cb, it in self.checks if cb.isChecked()]
         self.go.setEnabled(bool(sel))
-        self.total.setText(f"{len(sel)} selected - {human_size(sum(i.size for i in sel))}" if sel
-                           else "Tick the caches you want to empty.")
+        self.go.setText(f"Delete {human_size(sum(i.size for i in sel))}" if sel else "Delete selected")
+        self.total.setText(f"{len(sel)} of {len(self.checks)} selected" if sel else "Select the caches to empty.")
 
     def _clean(self) -> None:
         self.state.clean([it for cb, it in self.checks if cb.isChecked()])
 
 
-# ------------------------------------------------------------------- settings
+# ================================================================== Settings
+class SettingRow(QFrame):
+    def __init__(self, icon_name: str, title: str, description: str, control: QWidget | QHBoxLayout | None = None):
+        super().__init__()
+        self.setObjectName("Card")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(18, 14, 18, 14)
+        lay.setSpacing(16)
+        lay.addWidget(IconLabel(icon_name, theme.current().text2, 18))
+        lay.addLayout(vbox(label(title), label(description, "caption", wrap=True), spacing=2), 1)
+        if isinstance(control, QWidget):
+            lay.addWidget(control)
+        elif control is not None:
+            lay.addLayout(control)
+
+
 class SettingsPage(Page):
     def __init__(self, state: AppState):
         super().__init__(state, "Settings")
         s = state.settings
 
-        target = Card(padding=18, spacing=8)
-        t = QLabel("Default target folder")
-        t.setObjectName("SectionTitle")
-        target.add(t)
-        target.add(muted("Moved folders go here, under a path that mirrors where they came from "
-                         "(for example D:\\DriveShift\\C\\Users\\you\\.gradle)."))
-        row = QHBoxLayout()
+        self._section("Storage")
         self.target = QLineEdit(s.target_root)
+        self.target.setMinimumWidth(260)
         self.target.editingFinished.connect(self._save)
-        row.addWidget(self.target, 1)
-        browse = button("Browse...", Glyph.FOLDER)
+        browse = button("Browse")
         browse.clicked.connect(self._browse)
-        row.addWidget(browse)
-        target.add(row)
-        self.body.addWidget(target)
+        self._add(SettingRow("folder", "Location for moved folders",
+                             "Moved folders go here, under a path that mirrors where they came from.",
+                             hbox(self.target, browse)))
 
-        look = Card(padding=18, spacing=8)
-        t = QLabel("Appearance")
-        t.setObjectName("SectionTitle")
-        look.add(t)
-        row = QHBoxLayout()
-        row.addWidget(QLabel("Theme"))
-        self.theme = QComboBox()
-        self.theme.addItem("Dark", "dark")
-        self.theme.addItem("Light", "light")
-        self.theme.setCurrentIndex(0 if s.theme != "light" else 1)
-        self.theme.currentIndexChanged.connect(self._theme)
-        row.addWidget(self.theme)
-        row.addStretch(1)
-        look.add(row)
-        self.body.addWidget(look)
+        self._section("Appearance")
+        self.theme = Segmented([("dark", "Dark"), ("light", "Light")])
+        self.theme.set_value("light" if s.theme == "light" else "dark")
+        self.theme.changed.connect(self._theme)
+        self._add(SettingRow("palette", "Theme", "Choose how DriveShift looks.", self.theme))
 
-        copy = Card(padding=18, spacing=8)
-        t = QLabel("Copying")
-        t.setObjectName("SectionTitle")
-        copy.add(t)
-        row = QHBoxLayout()
-        row.addWidget(QLabel("robocopy threads"))
+        self._section("Copying")
         self.threads = QSpinBox()
         self.threads.setRange(1, 64)
         self.threads.setValue(s.robocopy_threads)
+        self.threads.setFixedWidth(80)
+        self.threads.setAlignment(Qt.AlignCenter)
         self.threads.valueChanged.connect(self._save)
-        row.addWidget(self.threads)
-        row.addStretch(1)
-        copy.add(row)
-        self.mtime = QCheckBox("Verify timestamps as well as sizes after copying")
+        self._add(SettingRow("copy", "Parallel copy threads",
+                             "More threads copy folders with many small files faster. 8 suits most PCs.",
+                             self.threads))
+        self.mtime = QCheckBox()
         self.mtime.setChecked(s.check_timestamps)
         self.mtime.toggled.connect(self._save)
-        copy.add(self.mtime)
-        self.body.addWidget(copy)
+        self._add(SettingRow("shield-check", "Verify timestamps",
+                             "After copying, compare modification times as well as file sizes.", self.mtime))
 
-        adm = Card(padding=18, spacing=8)
-        t = QLabel("Administrator rights")
-        t.setObjectName("SectionTitle")
-        adm.add(t)
+        self._section("Permissions")
         if is_admin():
-            adm.add(Banner("DriveShift is running as administrator.", "ok", Glyph.SHIELD))
+            ctl = label("Running as administrator", "secondary")
         else:
-            adm.add(muted("DriveShift runs without administrator rights. When an operation needs them (for "
-                          "example a folder in ProgramData), only that operation is started elevated, after "
-                          "Windows asks you."))
-            el = button("Restart as administrator", Glyph.SHIELD)
-            el.clicked.connect(self._elevate)
-            row = QHBoxLayout()
-            row.addWidget(el)
-            row.addStretch(1)
-            adm.add(row)
-        self.body.addWidget(adm)
+            ctl = button("Restart as administrator", "shield")
+            ctl.clicked.connect(self._elevate)
+        self._add(SettingRow("shield", "Administrator rights",
+                             "DriveShift runs as a standard user and asks Windows for permission only for the "
+                             "operations that need it.", ctl))
 
-        data = Card(padding=18, spacing=8)
-        t = QLabel("Data and catalog")
-        t.setObjectName("SectionTitle")
-        data.add(t)
-        data.add(muted(f"Settings and the history log are stored in {data_dir()}. Drop extra catalog files "
-                       f"(*.json, same format as the built-in catalog) into {user_catalog_dir()} to add programs."))
-        row = QHBoxLayout()
-        b1 = button("Open data folder", Glyph.OPEN)
+        self._section("Data")
+        b1 = button("Open")
         b1.clicked.connect(lambda: open_in_explorer(data_dir()))
-        b2 = button("Open catalog folder", Glyph.FOLDER)
+        self._add(SettingRow("database", "Settings and history", data_dir(), b1))
+        b2 = button("Open")
         b2.clicked.connect(self._open_catalog)
-        row.addWidget(b1)
-        row.addWidget(b2)
-        row.addStretch(1)
-        data.add(row)
-        self.body.addWidget(data)
+        self._add(SettingRow("file-text", "Custom catalog",
+                             "Add your own programs by placing catalog files (*.json) in this folder.", b2))
         self.body.addStretch(1)
 
+    def _section(self, text: str) -> None:
+        self._group = QVBoxLayout()
+        self._group.setSpacing(4)
+        self._group.addWidget(label(text, "section"))
+        self._group.addSpacing(6)
+        self.body.addLayout(self._group)
+
+    def _add(self, row: QWidget) -> None:
+        self._group.addWidget(row)
+
     def _browse(self):
-        folder = QFileDialog.getExistingDirectory(self, "Default target folder", self.target.text())
+        folder = QFileDialog.getExistingDirectory(self, "Location for moved folders", self.target.text())
         if folder:
             self.target.setText(os.path.normpath(folder))
             self._save()
@@ -816,10 +995,10 @@ class SettingsPage(Page):
         s.check_timestamps = self.mtime.isChecked()
         s.save()
 
-    def _theme(self):
-        self.state.settings.theme = self.theme.currentData()
+    def _theme(self, value: str):
+        self.state.settings.theme = value
         self.state.settings.save()
-        self.state.theme_changed.emit(self.state.settings.theme)
+        QTimer.singleShot(0, lambda: self.state.theme_changed.emit(value))
 
     def _open_catalog(self):
         os.makedirs(user_catalog_dir(), exist_ok=True)
@@ -832,23 +1011,41 @@ class SettingsPage(Page):
             QApplication.quit()
 
 
-# ---------------------------------------------------------------------- about
+# ===================================================================== About
 class AboutPage(Page):
+    STEPS = [
+        ("Check", "Free space, protected locations, running programs and open files are checked first."),
+        ("Copy", "robocopy copies the folder to the other drive. Links inside it stay links."),
+        ("Verify", "The original is frozen, late changes are copied, then every file's size and date are compared."),
+        ("Link", "A junction replaces the original folder, so programs find their data on the new drive."),
+        ("Clean up", "Only after all of that succeeds is the original deleted. Any failure rolls everything back."),
+    ]
+
     def __init__(self, state: AppState):
-        super().__init__(state, APP_NAME, f"Version {__version__}  -  MIT License")
-        card = Card(padding=20, spacing=10)
-        card.add(QLabel(
-            "<p style='line-height:140%'>DriveShift keeps your system drive healthy. It moves big developer and "
-            "tool folders to another drive and leaves a <b>directory junction</b> at the original path, so "
-            "every program keeps working and writes to the new drive from then on.</p>"
-            "<p><b>How a move works</b></p><ol>"
-            "<li>Safety checks: free space, protected paths, running programs, open files.</li>"
-            "<li>robocopy copies the folder (links inside are kept as links).</li>"
-            "<li>The original is renamed (which fails if anything still has it open) and a second pass "
-            "copies late changes.</li>"
-            "<li>Every file is verified by path, size and timestamp.</li>"
-            "<li>The junction is created and tested; only then is the original deleted.</li></ol>"
-            "<p>Any failure before the last step rolls everything back. Every move can be undone from the "
-            "History or Links page.</p>"))
-        self.body.addWidget(card)
+        super().__init__(state, "About")
+        from .icon import logo_pixmap
+
+        head = Card(20, 8)
+        logo = label()
+        pm = logo_pixmap(112)
+        pm.setDevicePixelRatio(2)
+        logo.setPixmap(pm)
+        head.add(hbox(logo, vbox(label(APP_NAME, "section"), label(f"Version {__version__}  ·  MIT License",
+                                                                     "caption"), spacing=2), None, spacing=14))
+        head.add(label("DriveShift moves large developer and tool folders off your system drive and leaves a "
+                       "directory junction at the original path, so every program keeps working.", "secondary",
+                       wrap=True))
+        self.body.addWidget(head)
+        steps = Card((20, 18, 20, 18), 14)
+        steps.add(label("How a move works", "section"))
+        p = theme.current()
+        for i, (title, text) in enumerate(self.STEPS, 1):
+            num = label(str(i))
+            num.setFixedSize(24, 24)
+            num.setAlignment(Qt.AlignCenter)
+            num.setStyleSheet(f"background: {p.hover}; border: 1px solid {p.border}; border-radius: 12px; "
+                              f"font-size: 12px; font-weight: 600; color: {p.text2};")
+            steps.add(hbox(num, vbox(label(title, "strong"), label(text, "secondary", wrap=True), spacing=2),
+                           spacing=14))
+        self.body.addWidget(steps)
         self.body.addStretch(1)

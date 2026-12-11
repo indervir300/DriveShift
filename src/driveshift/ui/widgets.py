@@ -1,226 +1,361 @@
-"""Reusable widgets: cards, chips, usage bars, glyph labels and banners."""
+"""Reusable widgets built on the design tokens in theme.py."""
 
 from __future__ import annotations
 
-from PySide6.QtCore import QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath
-from PySide6.QtWidgets import (QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QPushButton, QSizePolicy,
-                               QVBoxLayout, QWidget)
+from PySide6.QtCore import (QEasingCurve, QPoint, QPropertyAnimation, QRectF, QSize, Qt, QTimer, Signal)
+from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import (QButtonGroup, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QLineEdit,
+                               QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
 from . import theme
-from .theme import ICON_FONT
+from .icons import IconLabel, icon
 
 
-def glyph_font(size: float = 12) -> QFont:
-    f = QFont()
-    f.setFamilies([s.strip() for s in ICON_FONT.split(",")])
-    f.setPointSizeF(size)
-    return f
+# ------------------------------------------------------------------ basics
+def label(text: str = "", role: str | None = None, wrap: bool = False, rich: bool = False) -> QLabel:
+    lab = QLabel(text)
+    if role:
+        lab.setProperty("role", role)
+    lab.setWordWrap(wrap)
+    lab.setTextFormat(Qt.RichText if rich else Qt.PlainText)
+    if rich:
+        lab.setOpenExternalLinks(True)
+    return lab
 
 
-class GlyphLabel(QLabel):
-    def __init__(self, glyph: str, size: float = 12, color: str | None = None, parent=None):
-        super().__init__(glyph, parent)
-        self.setFont(glyph_font(size))
-        self.setObjectName("Glyph")
-        if color:
-            self.set_color(color)
-        self.setAlignment(Qt.AlignCenter)
-
-    def set_color(self, color: str) -> None:
-        self.setStyleSheet(f"color: {color}; font-family: {ICON_FONT};")
+def set_role(w: QWidget, role: str) -> None:
+    w.setProperty("role", role)
+    w.style().unpolish(w)
+    w.style().polish(w)
 
 
-def button(text: str, glyph: str | None = None, *, primary: bool = False, danger: bool = False,
-           flat: bool = False, tooltip: str = "") -> QPushButton:
-    b = QPushButton(f"{text}" if not glyph else f"  {text}")
-    if glyph:
-        from PySide6.QtGui import QIcon, QPixmap
-
-        b.setIcon(QIcon(glyph_pixmap(glyph, 14, theme.current().accent_text if (primary or danger)
-                                     else theme.current().text)))
-        b.setIconSize(QSize(14, 14))
-        b.setProperty("glyph", glyph)
-    if primary:
-        b.setProperty("primary", True)
-    if danger:
-        b.setProperty("danger", True)
-    if flat:
-        b.setProperty("flat", True)
-    if tooltip:
+def button(text: str = "", icon_name: str | None = None, variant: str = "secondary", *, tooltip: str = "",
+           icon_only: bool = False) -> QPushButton:
+    # Qt puts icon and text almost together; a thin leading space gives a 6 px gap.
+    b = QPushButton("" if icon_only else (f" {text}" if icon_name and text else text))
+    if variant != "secondary":
+        b.setProperty("variant", variant)
+    if icon_only:
+        b.setProperty("iconOnly", True)
+        b.setToolTip(tooltip or text)
+    elif tooltip:
         b.setToolTip(tooltip)
+    if icon_name:
+        set_button_icon(b, icon_name)
     b.setCursor(Qt.PointingHandCursor)
     return b
 
 
-def refresh_button_icon(b: QPushButton) -> None:
-    from PySide6.QtGui import QIcon
-
-    glyph = b.property("glyph")
-    if glyph:
-        colored = b.property("primary") or b.property("danger")
-        b.setIcon(QIcon(glyph_pixmap(glyph, 14, theme.current().accent_text if colored else theme.current().text)))
-
-
-def glyph_pixmap(glyph: str, size: int, color: str):
-    from PySide6.QtGui import QPixmap
-
-    ratio = 2
-    pm = QPixmap(size * ratio, size * ratio)
-    pm.fill(Qt.transparent)
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.Antialiasing)
-    p.setPen(QColor(color))
-    f = glyph_font(size * 0.75 * ratio)
-    p.setFont(f)
-    p.drawText(pm.rect(), Qt.AlignCenter, glyph)
-    p.end()
-    pm.setDevicePixelRatio(ratio)
-    return pm
+def set_button_icon(b: QPushButton, icon_name: str) -> None:
+    p = theme.current()
+    variant = b.property("variant") or "secondary"
+    color = {"primary": p.on_accent, "danger": "#ffffff", "ghost": p.text2, "link": p.accent_text}.get(variant, p.text)
+    b.setIcon(icon(icon_name, color, disabled=p.text3))
+    b.setIconSize(QSize(16, 16))
 
 
 class Card(QFrame):
-    clicked = Signal()
-
-    def __init__(self, parent=None, padding: int = 16, spacing: int = 10, shadow: bool = False):
+    def __init__(self, padding: int | tuple = 16, spacing: int = 12, parent=None):
         super().__init__(parent)
         self.setObjectName("Card")
-        self.layout_ = QVBoxLayout(self)
-        self.layout_.setContentsMargins(padding, padding, padding, padding)
-        self.layout_.setSpacing(spacing)
-        if shadow:
-            eff = QGraphicsDropShadowEffect(self)
-            eff.setBlurRadius(24)
-            eff.setOffset(0, 4)
-            eff.setColor(QColor(0, 0, 0, 60))
-            self.setGraphicsEffect(eff)
+        self.lay = QVBoxLayout(self)
+        if isinstance(padding, int):
+            padding = (padding,) * 4
+        self.lay.setContentsMargins(*padding)
+        self.lay.setSpacing(spacing)
 
-    def add(self, w):
-        if isinstance(w, QWidget):
-            self.layout_.addWidget(w)
+    def add(self, item, stretch: int = 0):
+        if isinstance(item, QWidget):
+            self.lay.addWidget(item, stretch)
         else:
-            self.layout_.addLayout(w)
-        return w
+            self.lay.addLayout(item, stretch)
+        return item
 
 
-class Chip(QLabel):
-    def __init__(self, text: str, color: str, parent=None):
-        super().__init__(text, parent)
-        self.setObjectName("Chip")
-        self.set(text, color)
-
-    def set(self, text: str, color: str) -> None:
-        self.setText(text)
-        c = QColor(color)
-        self.setStyleSheet(
-            f"color: {color}; background: rgba({c.red()},{c.green()},{c.blue()},38);"
-            f"border: 1px solid rgba({c.red()},{c.green()},{c.blue()},90);")
+def divider() -> QFrame:
+    f = QFrame()
+    f.setObjectName("Divider")
+    return f
 
 
-class UsageBar(QWidget):
-    """Rounded bar showing used space; turns amber/red as the drive fills."""
+def hbox(*items, spacing: int = 8, margins=(0, 0, 0, 0)) -> QHBoxLayout:
+    lay = QHBoxLayout()
+    lay.setSpacing(spacing)
+    lay.setContentsMargins(*margins)
+    for it in items:
+        if it is None:
+            lay.addStretch(1)
+        elif isinstance(it, int):
+            lay.addSpacing(it)
+        elif isinstance(it, QWidget):
+            lay.addWidget(it)
+        else:
+            lay.addLayout(it)
+    return lay
 
-    def __init__(self, parent=None, height: int = 10):
+
+def vbox(*items, spacing: int = 4, margins=(0, 0, 0, 0)) -> QVBoxLayout:
+    lay = QVBoxLayout()
+    lay.setSpacing(spacing)
+    lay.setContentsMargins(*margins)
+    for it in items:
+        if it is None:
+            lay.addStretch(1)
+        elif isinstance(it, QWidget):
+            lay.addWidget(it)
+        else:
+            lay.addLayout(it)
+    return lay
+
+
+def clear_layout(lay) -> None:
+    while lay.count():
+        item = lay.takeAt(0)
+        if item.widget():
+            item.widget().deleteLater()
+        elif item.layout():
+            clear_layout(item.layout())
+
+
+# ------------------------------------------------------------------ status
+class Dot(QWidget):
+    def __init__(self, color: str, size: int = 8, parent=None):
         super().__init__(parent)
-        self.ratio = 0.0
-        self.setFixedHeight(height)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-
-    def set_ratio(self, ratio: float) -> None:
-        self.ratio = max(0.0, min(1.0, ratio))
-        self.update()
-
-    def paintEvent(self, _):
-        p = theme.current()
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        r = QRectF(self.rect())
-        rad = r.height() / 2
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(p.track))
-        painter.drawRoundedRect(r, rad, rad)
-        if self.ratio > 0:
-            color = p.success if self.ratio < 0.75 else p.warning if self.ratio < 0.9 else p.danger
-            fill = QRectF(r.x(), r.y(), max(r.height(), r.width() * self.ratio), r.height())
-            path = QPainterPath()
-            path.addRoundedRect(fill, rad, rad)
-            painter.setBrush(QColor(color))
-            painter.drawPath(path)
-
-
-class Avatar(QWidget):
-    """Coloured rounded square with initials, used as an item icon."""
-
-    def __init__(self, text: str, color: str, size: int = 38, parent=None):
-        super().__init__(parent)
-        self.text = text
         self.color = color
         self.setFixedSize(size, size)
 
     def paintEvent(self, _):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        c = QColor(self.color)
-        bg = QColor(c.red(), c.green(), c.blue(), 46)
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(bg)
-        painter.drawRoundedRect(QRectF(self.rect()), 10, 10)
-        painter.setPen(c)
-        f = QFont()
-        f.setPointSizeF(10.5)
-        f.setBold(True)
-        painter.setFont(f)
-        painter.drawText(self.rect(), Qt.AlignCenter, self.text)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(self.color))
+        p.drawEllipse(self.rect())
 
 
-def initials(name: str) -> str:
-    words = [w for w in name.replace("/", " ").replace("-", " ").split() if w[:1].isalnum()]
-    if not words:
-        return "?"
-    if len(words) == 1:
-        return words[0][:2].upper()
-    return (words[0][0] + words[1][0]).upper()
+class StatusText(QWidget):
+    """A coloured dot followed by text, e.g. '● Moved to D:'."""
 
-
-class Banner(QFrame):
-    def __init__(self, text: str, kind: str = "info", glyph: str | None = None, parent=None):
+    def __init__(self, text: str, state: str = "muted", parent=None):
         super().__init__(parent)
-        self.setObjectName("Banner")
-        self.setProperty("kind", kind)
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(14, 10, 14, 10)
-        lay.setSpacing(12)
-        p = theme.current()
-        color = {"warn": p.warning, "danger": p.danger, "ok": p.success}.get(kind, p.accent)
-        g = glyph or {"warn": theme.Glyph.WARNING, "danger": theme.Glyph.WARNING,
-                      "ok": theme.Glyph.CHECK}.get(kind, theme.Glyph.INFO)
-        self.icon = GlyphLabel(g, 14, color)
-        self.icon.setFixedWidth(22)
-        lay.addWidget(self.icon, 0, Qt.AlignTop)
-        self.label = QLabel(text)
-        self.label.setWordWrap(True)
-        self.label.setTextFormat(Qt.RichText)
-        self.label.setOpenExternalLinks(True)
-        lay.addWidget(self.label, 1)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
+        self.dot = Dot(theme.state_color(state), 7)
+        lay.addWidget(self.dot, 0, Qt.AlignVCenter)
+        self.text = label(text, "secondary")
+        lay.addWidget(self.text)
+        lay.addStretch(1)
 
-    def set_text(self, text: str) -> None:
-        self.label.setText(text)
+
+class StorageBar(QWidget):
+    """Segmented bar: [(value, colour), ...] out of *total*; the rest is track."""
+
+    def __init__(self, height: int = 8, parent=None):
+        super().__init__(parent)
+        self.segments: list[tuple[float, str]] = []
+        self.total = 1.0
+        self.setFixedHeight(height)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def set_segments(self, segments: list[tuple[float, str]], total: float) -> None:
+        self.segments = [(max(0.0, v), c) for v, c in segments]
+        self.total = max(total, 1.0)
+        self.update()
+
+    def paintEvent(self, _):
+        pal = theme.current()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect())
+        rad = r.height() / 2
+        clip = QPainterPath()
+        clip.addRoundedRect(r, rad, rad)
+        p.setClipPath(clip)
+        p.fillRect(r, QColor(pal.track))
+        x = r.x()
+        gap = 2.0
+        for i, (value, color) in enumerate(self.segments):
+            w = r.width() * value / self.total
+            if w <= 0.5:
+                continue
+            seg = QRectF(x, r.y(), max(w - (gap if i < len(self.segments) - 1 else 0), 1.0), r.height())
+            p.fillRect(seg, QColor(color))
+            x += w
+
+
+class Spinner(QWidget):
+    def __init__(self, size: int = 16, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(size, size)
+        self.angle = 0
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self._tick)
+        self.timer.start(16)
+
+    def _tick(self):
+        self.angle = (self.angle + 6) % 360
+        self.update()
+
+    def paintEvent(self, _):
+        pal = theme.current()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        w = max(1.5, self.width() / 8)
+        r = QRectF(w, w, self.width() - 2 * w, self.height() - 2 * w)
+        p.setPen(QPen(QColor(pal.track), w))
+        p.drawEllipse(r)
+        pen = QPen(QColor(pal.accent), w)
+        pen.setCapStyle(Qt.RoundCap)
+        p.setPen(pen)
+        p.drawArc(r, int(-self.angle * 16), 100 * 16)
+
+
+# ------------------------------------------------------------------ containers
+class Callout(QFrame):
+    """Quiet inline message: coloured icon, normal text, neutral surface."""
+
+    ICONS = {"info": "info", "warn": "alert", "danger": "alert", "ok": "check-circle"}
+
+    def __init__(self, text: str, state: str = "info", icon_name: str | None = None, parent=None):
+        super().__init__(parent)
+        self.setObjectName("Callout")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(14, 12, 14, 12)
+        lay.setSpacing(10)
+        self.icon = IconLabel(icon_name or self.ICONS.get(state, "info"), theme.state_color(state), 16)
+        lay.addWidget(self.icon, 0, Qt.AlignTop)
+        self.text = label(text, wrap=True, rich=True)
+        lay.addWidget(self.text, 1)
+        self.side = QHBoxLayout()
+        lay.addLayout(self.side)
+
+    def set(self, text: str, state: str | None = None, icon_name: str | None = None) -> None:
+        self.text.setText(text)
+        if state:
+            self.icon.set(icon_name or self.ICONS.get(state, "info"), theme.state_color(state))
+
+
+class EmptyState(QWidget):
+    def __init__(self, icon_name: str, title: str, text: str = "", action: QPushButton | None = None, parent=None):
+        super().__init__(parent)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(24, 48, 24, 48)
+        lay.setSpacing(8)
+        lay.setAlignment(Qt.AlignCenter)
+        holder = QFrame()
+        holder.setFixedSize(48, 48)
+        pal = theme.current()
+        holder.setStyleSheet(f"background: {pal.hover}; border-radius: 24px;")
+        hl = QHBoxLayout(holder)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.addWidget(IconLabel(icon_name, pal.text2, 22), 0, Qt.AlignCenter)
+        lay.addWidget(holder, 0, Qt.AlignHCenter)
+        lay.addSpacing(6)
+        t = label(title, "section")
+        t.setAlignment(Qt.AlignCenter)
+        lay.addWidget(t)
+        if text:
+            s = label(text, "secondary", wrap=True)
+            s.setAlignment(Qt.AlignCenter)
+            s.setMaximumWidth(420)
+            lay.addWidget(s, 0, Qt.AlignHCenter)
+        if action:
+            lay.addSpacing(8)
+            lay.addWidget(action, 0, Qt.AlignHCenter)
+
+
+class SearchField(QLineEdit):
+    def __init__(self, placeholder: str = "Search", parent=None):
+        super().__init__(parent)
+        self.setPlaceholderText(placeholder)
+        self.setProperty("search", True)
+        self.setClearButtonEnabled(True)
+        self._icon = IconLabel("search", theme.current().text3, 14, self)
+        self._icon.move(10, 0)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._icon.move(11, (self.height() - 14) // 2)
+
+
+class Segmented(QFrame):
+    """Segmented control (exclusive choice)."""
+
+    changed = Signal(str)
+
+    def __init__(self, options: list[tuple[str, str]], parent=None):
+        super().__init__(parent)
+        pal = theme.current()
+        self.setObjectName("Segmented")
+        self.setStyleSheet(f"""
+            QFrame#Segmented {{ background: {pal.hover}; border: 1px solid {pal.border}; border-radius: 7px; }}
+            QFrame#Segmented QPushButton {{ background: transparent; border: 1px solid transparent; border-radius: 5px;
+                min-height: 24px; padding: 0 12px; color: {pal.text2}; font-weight: 500; }}
+            QFrame#Segmented QPushButton:hover {{ color: {pal.text}; }}
+            QFrame#Segmented QPushButton:checked {{ background: {pal.surface}; border-color: {pal.border_strong};
+                color: {pal.text}; }}
+        """)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(2, 2, 2, 2)
+        lay.setSpacing(2)
+        self.group = QButtonGroup(self)
+        self.buttons: dict[str, QPushButton] = {}
+        for key, text in options:
+            b = QPushButton(text)
+            b.setCheckable(True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.clicked.connect(lambda _=False, k=key: self.changed.emit(k))
+            self.group.addButton(b)
+            self.buttons[key] = b
+            lay.addWidget(b)
+        if options:
+            self.buttons[options[0][0]].setChecked(True)
+
+    def value(self) -> str:
+        for k, b in self.buttons.items():
+            if b.isChecked():
+                return k
+        return ""
+
+    def set_value(self, key: str) -> None:
+        if key in self.buttons:
+            self.buttons[key].setChecked(True)
+
+
+class CategoryIcon(QFrame):
+    """Neutral rounded tile holding a category icon."""
+
+    def __init__(self, category: str, size: int = 32, parent=None):
+        super().__init__(parent)
+        pal = theme.current()
+        self.setFixedSize(size, size)
+        self.setStyleSheet(f"background: {pal.hover}; border: 1px solid {pal.border}; border-radius: 7px;")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        name = f"cat-{category}" if category else "folder"
+        from .icons import ICONS
+
+        if name not in ICONS:
+            name = "folder"
+        ic = IconLabel(name, pal.text2, int(size * 0.5))
+        ic.setStyleSheet("background: transparent; border: none;")
+        lay.addWidget(ic, 0, Qt.AlignCenter)
 
 
 class ElidedLabel(QLabel):
-    """Single-line label that elides in the middle (good for long paths)."""
-
-    def __init__(self, text: str = "", parent=None, mode=Qt.ElideMiddle):
+    def __init__(self, text: str = "", role: str | None = None, mode=Qt.ElideMiddle, parent=None):
         super().__init__(parent)
-        self._full = text
+        self._full = ""
         self._mode = mode
+        if role:
+            self.setProperty("role", role)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.setMinimumWidth(40)
         self.setText(text)
 
-    def setText(self, text: str) -> None:  # noqa: N802 - Qt naming
-        self._full = text
-        self.setToolTip(text)
+    def setText(self, text: str) -> None:  # noqa: N802
+        self._full = text or ""
+        self.setToolTip(self._full if len(self._full) > 40 else "")
         self._elide()
 
     def full_text(self) -> str:
@@ -235,31 +370,66 @@ class ElidedLabel(QLabel):
         super().setText(fm.elidedText(self._full, self._mode, max(10, self.width())))
 
 
+# ------------------------------------------------------------------ toast
+class Toast(QFrame):
+    """Transient notification shown at the bottom right of the window."""
+
+    def __init__(self, host: QWidget, text: str, state: str = "ok", action: tuple[str, callable] | None = None,
+                 timeout: int = 6000):
+        super().__init__(host)
+        self.setObjectName("Toast")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(14, 10, 10, 10)
+        lay.setSpacing(10)
+        lay.addWidget(IconLabel(Callout.ICONS.get(state, "info"), theme.state_color(state), 16))
+        t = label(text, wrap=True)
+        t.setMaximumWidth(360)
+        lay.addWidget(t, 1)
+        if action:
+            b = button(action[0], variant="ghost")
+            b.clicked.connect(lambda: (action[1](), self.close_toast()))
+            lay.addWidget(b)
+        x = button("", "x", "ghost", icon_only=True, tooltip="Dismiss")
+        x.setFixedSize(26, 26)
+        x.clicked.connect(self.close_toast)
+        lay.addWidget(x)
+        self.adjustSize()
+        self.setFixedWidth(min(460, max(320, self.sizeHint().width())))
+        self.adjustSize()
+        self._effect = QGraphicsOpacityEffect(self)
+        self.setGraphicsEffect(self._effect)
+        self._anim = QPropertyAnimation(self._effect, b"opacity", self)
+        self._anim.setDuration(160)
+        self._anim.setEasingCurve(QEasingCurve.OutCubic)
+        self.reposition()
+        self.show()
+        self.raise_()
+        self._fade(0.0, 1.0)
+        QTimer.singleShot(timeout, self.close_toast)
+
+    def reposition(self) -> None:
+        host = self.parentWidget()
+        self.move(QPoint(host.width() - self.width() - 20, host.height() - self.height() - 20))
+
+    def _fade(self, a: float, b: float, then=None) -> None:
+        self._anim.stop()
+        self._anim.setStartValue(a)
+        self._anim.setEndValue(b)
+        if then:
+            self._anim.finished.connect(then)
+        self._anim.start()
+
+    def close_toast(self) -> None:
+        if self.isVisible():
+            self._fade(1.0, 0.0, self.deleteLater)
+
+
 def page_header(title: str, subtitle: str = "") -> QWidget:
     w = QWidget()
     lay = QVBoxLayout(w)
     lay.setContentsMargins(0, 0, 0, 0)
-    lay.setSpacing(2)
-    t = QLabel(title)
-    t.setObjectName("PageTitle")
-    lay.addWidget(t)
+    lay.setSpacing(4)
+    lay.addWidget(label(title, "title"))
     if subtitle:
-        s = QLabel(subtitle)
-        s.setObjectName("PageSubtitle")
-        s.setWordWrap(True)
-        lay.addWidget(s)
+        lay.addWidget(label(subtitle, "subtitle", wrap=True))
     return w
-
-
-def muted(text: str, wrap: bool = True) -> QLabel:
-    lab = QLabel(text)
-    lab.setObjectName("Muted")
-    lab.setWordWrap(wrap)
-    return lab
-
-
-def hline() -> QFrame:
-    f = QFrame()
-    f.setFixedHeight(1)
-    f.setStyleSheet(f"background: {theme.current().border};")
-    return f
