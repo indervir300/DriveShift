@@ -315,6 +315,13 @@ class GamesPage(Page):
                            vbox(label("Location", "label"), StatusText(text, st), spacing=6)))
         lay.addWidget(divider())
         lay.addLayout(_path_row("Install folder", g.install_path))
+        if g.storage_change is not None:
+            delta = g.storage_change
+            change = f"{'+' if delta > 0 else '−'}{human_size(abs(delta))}" if delta else "No change"
+            lay.addWidget(label(f"Install size since the baseline scan · {change}", "secondary", wrap=True))
+        for storage in g.extra_storage:
+            size = human_size(storage.size) if measured else "—"
+            lay.addLayout(_path_row(f"{storage.note} · {size}", storage.path))
         lay.addWidget(label("Hidden data", "label"))
         if not g.data:
             lay.addWidget(label("No extra data folders found.", "caption"))
@@ -334,6 +341,12 @@ class GamesPage(Page):
         if g.launcher == "Steam" and g.on_system:
             lay.addWidget(Callout("Steam can move games between libraries itself: Settings > Storage. DriveShift's "
                                   "move works too and keeps the path.", "info", "sparkles"))
+        elif g.launcher == "Epic Games" and g.on_system:
+            lay.addWidget(Callout("Epic provides game relocation instructions in Epic Games Store Support.",
+                                  "info", "sparkles"))
+        elif g.launcher == "Xbox" and g.on_system:
+            lay.addWidget(Callout("Check the Xbox app’s Manage > Files options for supported move destinations.",
+                                  "info", "sparkles"))
         if g.on_system:
             b = button("Move to another drive", "move", "primary")
             b.clicked.connect(lambda: self._move(g))

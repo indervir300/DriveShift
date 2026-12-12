@@ -313,6 +313,45 @@ class _SHQUERYRBINFO(ctypes.Structure):
     _fields_ = [("cbSize", wintypes.DWORD), ("i64Size", ctypes.c_longlong), ("i64NumItems", ctypes.c_longlong)]
 
 
+class _WIN32_FIND_STREAM_DATA(ctypes.Structure):
+    _fields_ = [("StreamSize", ctypes.c_longlong), ("cStreamName", wintypes.WCHAR * 296)]
+
+
+if IS_WINDOWS:
+    _stream_api = ctypes.WinDLL("kernel32", use_last_error=True)
+    _stream_api.FindFirstStreamW.argtypes = (wintypes.LPCWSTR, ctypes.c_int,
+                                             ctypes.POINTER(_WIN32_FIND_STREAM_DATA), wintypes.DWORD)
+    _stream_api.FindFirstStreamW.restype = wintypes.HANDLE
+    _stream_api.FindNextStreamW.argtypes = (wintypes.HANDLE, ctypes.POINTER(_WIN32_FIND_STREAM_DATA))
+    _stream_api.FindNextStreamW.restype = wintypes.BOOL
+    _stream_api.FindClose.argtypes = (wintypes.HANDLE,)
+    _stream_api.FindClose.restype = wintypes.BOOL
+
+
+def has_named_streams(path: str) -> bool:
+    """Check whether a regular file contains data outside its default stream."""
+    if not IS_WINDOWS:
+        return False
+    if not path.startswith("\\\\?\\"):
+        path = "\\\\?\\UNC\\" + path[2:] if path.startswith("\\\\") else "\\\\?\\" + path
+    data = _WIN32_FIND_STREAM_DATA()
+    handle = _stream_api.FindFirstStreamW(path, 0, ctypes.byref(data), 0)
+    if handle == ctypes.c_void_p(-1).value:
+        code = ctypes.get_last_error()
+        if code in (38, 87):  # no streams, or streams unsupported by the volume
+            return False
+        raise ctypes.WinError(code)
+    try:
+        if data.cStreamName != "::$DATA" or _stream_api.FindNextStreamW(handle, ctypes.byref(data)):
+            return True
+        code = ctypes.get_last_error()
+        if code != 38:  # ERROR_HANDLE_EOF
+            raise ctypes.WinError(code)
+        return False
+    finally:
+        _stream_api.FindClose(handle)
+
+
 def recycle_bin_size(root: str | None = None) -> tuple[int, int]:
     """(bytes, items) in the Recycle Bin of *root*, or of all drives."""
     info = _SHQUERYRBINFO()

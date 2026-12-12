@@ -22,7 +22,7 @@ a = Analysis(
         "PySide6.QtWebEngineWidgets", "PySide6.QtMultimedia", "PySide6.Qt3DCore", "PySide6.QtCharts",
         "PySide6.QtDataVisualization", "PySide6.QtPdf", "PySide6.QtSql", "PySide6.QtTest",
         "PySide6.QtOpenGL", "PySide6.QtBluetooth", "PySide6.QtPositioning",
-        "tkinter", "unittest", "pydoc", "PIL", "numpy",
+        "tkinter", "unittest", "pydoc", "numpy",
     ],
     noarchive=False,
 )

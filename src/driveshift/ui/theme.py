@@ -95,6 +95,7 @@ QPushButton#Nav {{
 }}
 QPushButton#Nav:hover {{ background: {p.hover}; color: {p.text}; }}
 QPushButton#Nav:checked {{ background: {p.active}; color: {p.text}; font-weight: 600; }}
+QPushButton#Nav:focus {{ border: 1px solid {p.accent}; padding: 0 9px; }}
 #SidebarFooter {{ border-top: 1px solid {p.border}; }}
 
 /* ---- typography ---- */
@@ -208,6 +209,14 @@ QHeaderView::section {{
     padding: 0 10px; height: 34px; font-size: 11px; font-weight: 600; text-align: left;
 }}
 QTableCornerButton::section {{ background: {p.surface}; border: none; }}
+QTreeWidget#DuplicateResults {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 8px;
+                               selection-background-color: {p.active}; selection-color: {p.text}; }}
+QTreeWidget#DuplicateResults::item {{ min-height: 30px; border-bottom: 1px solid {p.border}; }}
+QTreeWidget#DuplicateResults::item:hover {{ background: {p.hover}; }}
+QTreeWidget#DuplicateResults::indicator {{ width: 14px; height: 14px; border-radius: 4px;
+                                         border: 1px solid {p.border_strong}; background: {p.surface}; }}
+QTreeWidget#DuplicateResults::indicator:checked {{ background: {p.accent}; border-color: {p.accent};
+                                                 image: url({check}); }}
 
 /* ---- menus ---- */
 QMenu {{ background: {p.surface}; border: 1px solid {p.border_strong}; border-radius: 8px; padding: 4px; }}

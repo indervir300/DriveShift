@@ -18,7 +18,8 @@ import re
 import winreg
 from dataclasses import dataclass, field
 
-from . import links
+from . import links, snapshots
+from .appdata import data_dir
 from .fsutil import folder_size
 from .winapi import list_drives, system_drive
 
@@ -93,6 +94,8 @@ class Game:
     link_target: str = ""
     artwork: tuple[str, ...] = ()
     icon_path: str = ""
+    extra_storage: list[GameData] = field(default_factory=list)
+    storage_change: int | None = None
 
     @property
     def key(self) -> str:
@@ -273,6 +276,11 @@ def steam_games() -> tuple[list[Game], list[Library]]:
             cd = os.path.join(apps, "compatdata", appid)
             if appid and os.path.isdir(cd):
                 g.data.append(GameData(DATA, cd, note="Proton prefix"))
+            if appid.isascii() and appid.isdecimal():
+                for relative in ("downloading", "temp"):
+                    stage = os.path.join(apps, relative, appid)
+                    if os.path.isdir(stage) and not links.link_kind(stage):
+                        g.extra_storage.append(GameData(DATA, stage, note="Steam update staging"))
             games.append(g)
             found += 1
         libs.append(Library("Steam", lib, found))
@@ -546,6 +554,10 @@ def discover() -> GamesResult:
         if links.is_link(g.install_path):
             g.is_link = True
             g.link_target = links.link_target(g.install_path) or ""
+        for name in ("Mods", "~mods"):
+            content = os.path.join(g.install_path, name)
+            if os.path.isdir(content) and not links.link_kind(content):
+                g.extra_storage.append(GameData(DATA, content, note="Mods · included in install size"))
         uniq.append(g)
     orphans = attach_hidden_data(uniq)
     launchers = sorted({g.launcher for g in uniq} | {l.launcher for l in libs})
@@ -561,7 +573,7 @@ def measure(result: GamesResult, on_game=None, cancel=None) -> None:
             g.size = folder_size(g.link_target or g.install_path, cancel).bytes
         except OSError:
             g.size = g.reported_size
-        for d in g.data:
+        for d in (*g.data, *g.extra_storage):
             try:
                 d.size = folder_size(d.path, cancel).bytes
             except OSError:
@@ -577,3 +589,18 @@ def measure(result: GamesResult, on_game=None, cancel=None) -> None:
             o.size = folder_size(o.path, cancel).bytes
         except OSError:
             pass
+
+
+def record_storage(result: GamesResult) -> None:
+    """Compare measured install sizes against the previous saved baseline."""
+    p = os.path.join(data_dir(), "game-snapshots.jsonl")
+    sizes = {g.key: g.size for g in result.games if g.size > 0}
+    saved = snapshots.load(p)
+    base = snapshots.baseline(saved) or (saved[-1] if saved else None)
+    if base:
+        previous = base.get("sizes", {})
+        for g in result.games:
+            if g.key in sizes and g.key in previous:
+                g.storage_change = sizes[g.key] - previous[g.key]
+    if sizes:
+        snapshots.record(sizes, {}, p=p)

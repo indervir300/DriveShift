@@ -368,11 +368,20 @@ def run_repair(spec: dict, rep: Reporter, cancel: CancelFn = _never) -> dict:
 def run_clean(spec: dict, rep: Reporter, cancel: CancelFn = _never) -> dict:
     """Delete the *contents* of a cache folder (the folder itself and any link stay)."""
     path = os.path.normpath(spec["source"])
-    real = links.link_target(path) if links.is_link(path) else path
+    processes = spec.get("processes")
+    if project_root := spec.get("project_root"):
+        from .storage_tools import project_candidates
+
+        outputs = {safety.norm(candidate): details for candidate, details in project_candidates(project_root).items()}
+        match = outputs.get(safety.norm(path))
+        if match is None:
+            raise JobFailed("This folder is no longer recognized as project output. Scan the project again.")
+        processes = list(match[1])
+    real = links.link_target(path) if not project_root and links.is_link(path) else path
     hist = history.HistoryEntry(op="clean", source=path, target=real if real != path else "",
                                 entry_id=spec.get("entry_id", ""), elevated=is_admin())
     rep.phase("Safety checks")
-    pre = safety.preflight_clean(path, spec.get("processes"), bool(spec.get("admin")))
+    pre = safety.preflight_clean(path, processes, bool(spec.get("admin")))
     for c in pre.checks:
         rep.log(f"{c.title}{': ' + c.detail if c.detail else ''}", c.level)
     if pre.blocked:

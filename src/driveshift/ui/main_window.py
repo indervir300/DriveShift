@@ -13,12 +13,15 @@ from ..core import history
 from ..core.fsutil import human_size
 from ..core.winapi import free_space, is_admin, system_drive
 from . import theme
+from .duplicates_page import DuplicatesPage
 from .icon import app_icon, logo_pixmap
+from .inspection_page import InspectionPage
 from .icons import IconLabel, icon
 from .pages import AboutPage, CleanPage, DashboardPage, HistoryPage, LinksPage, ScanPage, SettingsPage
 from .pages2 import GamesPage, SpacePage, SystemPage
 from .pages3 import PrivacyPage, WatchdogPage
 from .state import AppState
+from .tools_page import ToolsPage
 from .widgets import Toast, button, label
 from .winstyle import apply_title_bar
 
@@ -27,7 +30,10 @@ NAV_MAIN = [
     ("scan", "Folders", "folder", ScanPage),
     ("games", "Games", "cat-game-dev", GamesPage),
     ("space", "Space map", "pie-chart", SpacePage),
+    ("duplicates", "Duplicates", "copy", DuplicatesPage),
     ("system", "System", "monitor", SystemPage),
+    ("tools", "Tools", "wrench", ToolsPage),
+    ("inspect", "Inspect", "search", InspectionPage),
     ("watchdog", "Watchdog", "radar", WatchdogPage),
     ("privacy", "Privacy", "fingerprint", PrivacyPage),
     ("links", "Links", "link", LinksPage),
@@ -53,6 +59,7 @@ class MainWindow(QMainWindow):
         self.state.operation_done.connect(self._on_operation)
         self.state.scan_started.connect(self._scan_state)
         self.state.scan_finished.connect(self._scan_state)
+        self.state.tray_notice.connect(self._tray_notice)
         self.current = "dashboard"
         self.toasts: list[Toast] = []
         self.apply_theme(self.state.settings.theme, rebuild=False)
@@ -62,9 +69,13 @@ class MainWindow(QMainWindow):
         self._last_warn = 0.0
         self._watch = QTimer(self)
         self._watch.timeout.connect(self.check_space)
+        self._leftover_watch = QTimer(self)
+        self._leftover_watch.timeout.connect(self.state.start_leftover_scan)
+        self._leftover_watch.start(10 * 60 * 1000)
         self.state.tray_changed.connect(self.update_tray)
         self.update_tray()
         self.state.start_scan()
+        self.state.start_leftover_scan()
 
     # ---------------------------------------------------------------- tray
     def update_tray(self) -> None:
@@ -93,6 +104,10 @@ class MainWindow(QMainWindow):
             self._watch.stop()
 
     def check_space(self, force: bool = False) -> None:
+        if self.tray is not None:
+            self.state.check_budgets()
+            if self.state.settings.extra.get("watchdog_alerts"):
+                self.state.start_watchdog()
         limit = int(self.state.settings.extra.get("low_space_gb", 15)) * 1024 ** 3
         try:
             free = free_space(system_drive() + "\\")
@@ -111,6 +126,10 @@ class MainWindow(QMainWindow):
                 self.tray.showMessage(APP_NAME, f"{human_size(free)} free on {system_drive()}.",
                                       QSystemTrayIcon.Information, 6000)
 
+    def _tray_notice(self, title: str, message: str) -> None:
+        if self.tray is not None:
+            self.tray.showMessage(title, message, QSystemTrayIcon.Information, 10000)
+
     def bring_up(self) -> None:
         self.showNormal()
         self.raise_()
@@ -126,6 +145,7 @@ class MainWindow(QMainWindow):
         p = theme.current()
         b = QPushButton(f"  {text}")
         b.setObjectName("Nav")
+        b.setAccessibleName(text)
         b.setCheckable(True)
         b.setCursor(Qt.PointingHandCursor)
         b.setIconSize(QSize(16, 16))

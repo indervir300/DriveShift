@@ -122,6 +122,12 @@ def _cmd_games(args) -> int:
 
     res = games.discover()
     games.measure(res)
+    if args.json:
+        import json
+        from dataclasses import asdict
+
+        print(json.dumps(asdict(res), ensure_ascii=False))
+        return 0
     print("Launchers: " + (", ".join(res.launchers) or "none"))
     for g in sorted(res.games, key=lambda g: g.size, reverse=True):
         print(f"{human_size(g.size):>10}  {g.launcher:<16} {g.name}  [{g.install_path}]")
@@ -138,6 +144,16 @@ def _cmd_analyze(args) -> int:
     from .core.fsutil import human_size
 
     a = analyzer.analyze(args.path)
+    if args.json:
+        import json
+
+        print(json.dumps({"path": a.root.path, "bytes": a.root.size, "files": a.scanned_files,
+                          "seconds": a.seconds, "skipped": a.skipped,
+                          "largest_entries": [{"path": n.path, "bytes": n.size} for n in a.root.children[:args.top]],
+                          "largest_files": [{"path": f.path, "bytes": f.size} for f in a.files[:args.top]],
+                          "untouched": [{"path": n.path, "bytes": n.size} for n in a.cold[:args.top]]},
+                         ensure_ascii=False))
+        return 0
     print(f"{human_size(a.root.size)} in {a.scanned_files:,} files ({a.seconds:.0f} s, {a.skipped} folders skipped)")
     print("\nLargest folders:")
     for c in a.root.children[:args.top]:
@@ -148,6 +164,23 @@ def _cmd_analyze(args) -> int:
     print(f"\nUntouched for {analyzer.COLD_DAYS}+ days:")
     for n in a.cold[:args.top]:
         print(f"  {human_size(n.size):>10}  {n.path}")
+    return 0
+
+
+def _cmd_doctor(args) -> int:
+    from .core import health
+    from .core.fsutil import human_size
+
+    data = health.read_health()
+    if args.json:
+        print(health.report_json(health.redacted_report(data)), end="")
+    else:
+        memory = data["memory"]
+        print(f"Memory commit: {human_size(memory['used'])} of {human_size(memory['limit'])}" if memory else
+              "Memory commit: unavailable")
+        for kind in ("missing", "duplicates", "relative"):
+            print(f"PATH {kind}: {len(data['path'][kind])}")
+        print(f"Physical drives reported: {len(data['disks'])}")
     return 0
 
 
@@ -225,10 +258,14 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("verify", help="check all relocations")
     p = sub.add_parser("history", help="show the operation log")
     p.add_argument("--limit", type=int, default=50)
-    sub.add_parser("games", help="list installed games and their hidden data")
+    p = sub.add_parser("games", help="list installed games and their hidden data")
+    p.add_argument("--json", action="store_true", help="write scan data as JSON")
     p = sub.add_parser("analyze", help="deep space analysis of a drive or folder")
     p.add_argument("path", nargs="?", default=os.environ.get("SystemDrive", "C:") + "\\")
     p.add_argument("--top", type=int, default=15)
+    p.add_argument("--json", action="store_true", help="write scan data as JSON")
+    p = sub.add_parser("doctor", help="run read-only Windows health and PATH checks")
+    p.add_argument("--json", action="store_true", help="write a redacted health report as JSON")
     sub.add_parser("insights", help="show hidden system space")
     sub.add_parser("watchdog", help="what uses the camera/mic, goes online or starts by itself")
     sub.add_parser("privacy", help="activity traces Windows keeps and data-sharing switches")
@@ -240,7 +277,7 @@ def main(argv: list[str] | None = None) -> int:
         return run_job_file(args.job)
     handlers = {"scan": _cmd_scan, "move": _cmd_move, "restore": _cmd_restore,
                 "verify": _cmd_verify, "history": _cmd_history, "games": _cmd_games, "analyze": _cmd_analyze,
-                "insights": _cmd_insights, "watchdog": _cmd_watchdog, "privacy": _cmd_privacy}
+                "insights": _cmd_insights, "watchdog": _cmd_watchdog, "privacy": _cmd_privacy, "doctor": _cmd_doctor}
     if args.cmd in handlers:
         _ensure_console()
         return handlers[args.cmd](args)

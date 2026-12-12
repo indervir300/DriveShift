@@ -1,1 +1,2 @@
 PySide6-Essentials>=6.6
+Pillow>=12.1.1

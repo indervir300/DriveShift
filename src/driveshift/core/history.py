@@ -16,7 +16,7 @@ _lock = threading.Lock()
 
 @dataclass
 class HistoryEntry:
-    op: str                         # move | restore | repair | clean | unlink
+    op: str                         # move | restore | repair | clean | unlink | recycle
     source: str
     target: str = ""
     status: str = "ok"              # ok | failed | cancelled | rolled-back | partial

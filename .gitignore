@@ -18,3 +18,5 @@ dist-new/
 .idea/
 Thumbs.db
 desktop.ini
+tests/
+ROADMAP.md

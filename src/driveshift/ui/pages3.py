@@ -7,9 +7,10 @@ import time
 
 from PySide6.QtCore import QRect, Qt, QTimer
 from PySide6.QtGui import QGuiApplication, QPainter, QPixmap
-from PySide6.QtWidgets import (QDialog, QFrame, QHBoxLayout, QMessageBox, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QMessageBox,
+                               QTableWidgetItem, QVBoxLayout, QWidget)
 
-from ..core import privacy, watchdog
+from ..core import observations, privacy, privacy_tools, watchdog
 from ..core.fsutil import human_size
 from ..core.winapi import is_admin, open_in_explorer, open_uri
 from . import theme
@@ -192,6 +193,10 @@ class WatchdogPage(Page):
                                             "or starts by itself. Read-only: nothing changes unless you choose to.")
         self.scan_btn = button("Scan again", "refresh")
         self.scan_btn.clicked.connect(self.start)
+        self.passport_btn = button("Program passport", "search")
+        self.passport_btn.clicked.connect(self._passport)
+        self.passport_btn.setEnabled(False)
+        self.actions.addWidget(self.passport_btn)
         self.actions.addWidget(self.scan_btn)
         self.status = Callout("Starting...", "info", "radar")
         self.body.addWidget(self.status)
@@ -202,6 +207,11 @@ class WatchdogPage(Page):
         self.m_sensors = self._metric(row, "Camera or mic in use")
         self.m_online = self._metric(row, "Programs online")
         self.body.addLayout(row)
+
+        alerts = QCheckBox("Tray alerts for Watchdog changes")
+        alerts.setChecked(bool(state.settings.extra.get("watchdog_alerts")))
+        alerts.toggled.connect(self._set_alerts)
+        self.watchdog_delta = _Section(self.body, "Changes since the previous scan", "", alerts)
 
         self.search = SearchField("Search apps, startup entries or extensions")
         self.search.setAccessibleName("Search Watchdog findings")
@@ -227,12 +237,56 @@ class WatchdogPage(Page):
         self.body.addStretch(1)
         self.listen(state.watchdog_step, self._step)
         self.listen(state.watchdog_done, self._done)
+        self.listen(state.watchdog_failed, self._scan_failed)
         if state.watchdog is not None:
             self._done(state.watchdog)
         elif not state.watchdog_running:
             self.start()
         else:
             self._busy(True)
+
+    def _scan_failed(self, message):
+        self._busy(False)
+        self.status.set("Scan could not finish · " + message, "warn")
+
+    def _set_alerts(self, enabled):
+        self.state.settings.extra["watchdog_alerts"] = enabled
+        self.state.settings.save()
+        if enabled and not self.state.settings.extra.get("tray"):
+            QMessageBox.information(self, "Watchdog alerts", "Enable the notification-area tray in Settings for background alerts.")
+
+    def _passport(self):
+        report = self.state.watchdog
+        if report is None:
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Program passport")
+        dlg.resize(660, 470)
+        content = QVBoxLayout(dlg)
+        app = QComboBox()
+        app.setAccessibleName("Observed application")
+        app.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        for path, name in sorted(observations.observed_apps(report).items(), key=lambda row: row[1].casefold()):
+            app.addItem(f"{name} · {path}", path)
+        content.addWidget(app)
+        table = make_table(["Signal", "Value"], [1])
+        table.setAccessibleName("Recorded details for the selected application")
+        content.addWidget(table, 1)
+
+        def show():
+            path = app.currentData()
+            tracked = {i.path: i.size for i in self.state.items.values() if i.size}
+            details = observations.program_details(report, path, tracked) if path else {}
+            table.setRowCount(len(details))
+            for row, (key, value) in enumerate(details.items()):
+                table.setItem(row, 0, QTableWidgetItem(key))
+                item = QTableWidgetItem(value)
+                item.setToolTip(value)
+                table.setItem(row, 1, item)
+
+        app.currentIndexChanged.connect(show)
+        show()
+        dlg.exec()
 
     @staticmethod
     def _metric(row, caption):
@@ -263,6 +317,20 @@ class WatchdogPage(Page):
         self._search_timer.stop()
         read_file_icon.cache_clear()
         self._busy(False)
+        self.passport_btn.setEnabled(bool(observations.observed_apps(r)))
+        self.watchdog_delta.clear()
+        changes = self.state.watchdog_changes
+        if changes is None:
+            self.watchdog_delta.message("The Watchdog snapshot could not be saved.", "info", "info")
+        elif changes.previous is None:
+            self.watchdog_delta.message("Baseline saved. Scan again to compare changes.", "info", "info")
+        else:
+            items = (*changes.sensors, *changes.added)
+            self.watchdog_delta.message(f"{len(items)} changes observed since {_when(changes.previous)}.", "info", "info")
+            for item in items[:15]:
+                self.watchdog_delta.add(_row("history", item, "", []))
+            if len(items) > 15:
+                self.watchdog_delta.message(f"{len(items) - 15} more changes recorded.", "info", "info")
         c = r.counts()
         in_use = [u for s in r.sensors for u in s.uses if u.in_use]
         online = [n for n in r.network if n.remotes]
@@ -555,11 +623,27 @@ class PrivacyPage(Page):
                                  "to a .reg file and file traces are moved, so every clear can be undone below.")
         self.s_settings = _Section(self.body, "Data sharing", "Per-user switches can be turned off here and restored "
                                    "later. Machine-wide ones open the matching Windows Settings page.")
+        profile = QComboBox()
+        profile.addItems(list(privacy_tools.PROFILES))
+        profile.setAccessibleName("Privacy profile")
+        preview = button("Preview profile", "shield")
+        preview.clicked.connect(lambda: self._preview_profile(profile.currentText()))
+        self.restore_profile = button("Restore profile settings", "undo", "ghost")
+        self.restore_profile.clicked.connect(self._restore_profile)
+        self.s_profiles = _Section(self.body, "Privacy profiles", "Review the affected per-user settings before applying.")
+        self.s_profiles.add(hbox(profile, preview, self.restore_profile, None, margins=(16, 8, 16, 8)))
+        self.restore_profile.setEnabled(privacy_tools.has_profile_backup())
+        self.secret_scan = button("Choose folder", "search")
+        self.secret_scan.clicked.connect(self._secret_scan)
+        self.s_secrets = _Section(self.body, "Local secret check", "Scan configuration files in a folder you choose. "
+                                  "Results show paths and possible secret types.", self.secret_scan)
         bf = button("Open folder", "external", "ghost")
         bf.clicked.connect(lambda: open_in_explorer(privacy.backup_dir()))
         self.s_backups = _Section(self.body, "Backups", "", bf)
         self.body.addStretch(1)
         self.listen(state.privacy_done, self._done)
+        self.listen(state.tool_changed, self._secret_changed)
+        self._secret_changed("secrets")
         if state.privacy is not None:
             self._done(state.privacy)
         else:
@@ -580,6 +664,62 @@ class PrivacyPage(Page):
         self._render_traces(traces)
         self._render_settings(settings)
         self._render_backups(backups)
+        self.restore_profile.setEnabled(privacy_tools.has_profile_backup())
+
+    def _preview_profile(self, name):
+        affected = privacy_tools.profile_preview(name, privacy.settings())
+        if not affected:
+            QMessageBox.information(self, name, "There are no enabled settings to change in this profile.")
+            return
+        text = "Turn off these settings? DriveShift saves their current values first.\n\n"
+        text += "\n".join(f"• {setting.title}" for setting in affected)
+        if QMessageBox.question(self, f"{name} profile", text, QMessageBox.Yes | QMessageBox.Cancel,
+                                QMessageBox.Cancel) == QMessageBox.Yes:
+            try:
+                privacy_tools.apply_profile(affected)
+                self.start()
+            except (OSError, ValueError) as exc:
+                self.restore_profile.setEnabled(privacy_tools.has_profile_backup())
+                QMessageBox.warning(self, "Could not apply profile", str(exc))
+
+    def _restore_profile(self):
+        if QMessageBox.question(self, "Restore profile settings", "Restore the values saved before applying a profile?",
+                                QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel) != QMessageBox.Yes:
+            return
+        try:
+            restored, skipped = privacy_tools.restore_profile()
+            self.start()
+            QMessageBox.information(self, "Profile settings", f"Restored {restored} values. {skipped} changed values were left as is.")
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Could not restore profile", str(exc))
+
+    def _secret_scan(self):
+        path = QFileDialog.getExistingDirectory(self, "Choose a project or configuration folder")
+        if path:
+            self.state.run_tool("secrets", privacy_tools.secret_check, path)
+
+    def _secret_changed(self, key):
+        if key != "secrets":
+            return
+        busy = self.state.tool_running(key)
+        self.secret_scan.setEnabled(not busy)
+        self.s_secrets.clear()
+        if busy:
+            self.s_secrets.message("Checking files…", "search", "info")
+            return
+        if error := self.state.tool_errors.get(key):
+            self.s_secrets.message(f"Could not scan · {error}", "alert", "warn")
+            return
+        result = self.state.tool_results.get(key)
+        if result is None:
+            self.s_secrets.message("Choose a folder to start.", "search", "muted")
+            return
+        hits, files = result
+        self.s_secrets.message(f"{len(hits):,} possible findings in {files:,} files checked.", "info", "info")
+        for path, kind in hits[:50]:
+            self.s_secrets.add(_row("lock", kind, path, []))
+        if len(hits) > 50:
+            self.s_secrets.message("Showing the first 50 findings.", "info", "info")
 
     def _render_traces(self, traces):
         s = self.s_traces

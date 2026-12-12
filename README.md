@@ -127,6 +127,7 @@ python -m driveshift analyze C:\ --top 20                  # largest folders, fi
 python -m driveshift insights                               # hidden system space
 python -m driveshift watchdog                               # camera/mic use, online programs, autoruns, extensions
 python -m driveshift privacy                                # activity traces and data-sharing switches
+python -m driveshift doctor --json                          # redacted Windows health summary
 ```
 
 ## Build the .exe
@@ -136,6 +137,12 @@ python -m driveshift privacy                                # activity traces an
 ```
 
 The build uses PyInstaller with `DriveShift.spec` (one file, windowed, no UPX, no forced admin manifest).
+
+For a signed release, run `scripts\sign.ps1 -Thumbprint <certificate-thumbprint>` with Windows SDK SignTool
+available and a trusted code-signing certificate installed. Publish `DriveShift.exe` as an asset of a public
+GitHub release tagged with the same stable version as the executable. In **About → Check for signed update**,
+enter the release repository. DriveShift stages the downloaded file only after validating the signature, signer,
+and version against the running signed build and release. Installation is manual.
 
 ## How a move works
 

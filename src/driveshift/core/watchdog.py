@@ -445,8 +445,13 @@ def _wmi() -> list[Autorun]:
     return out
 
 
+def startup_entries() -> list[Autorun]:
+    """Read startup registrations without signing or command-line analysis."""
+    return _run_entries() + _startup_folders() + _tasks() + _services()
+
+
 def autoruns(include_wmi: bool = True) -> list[Autorun]:
-    items = _run_entries() + _startup_folders() + _tasks() + _services() + _hijacks()
+    items = startup_entries() + _hijacks()
     if include_wmi:
         items += _wmi()
     paths = [a.exe for a in items if a.exe]
@@ -769,6 +774,7 @@ class Report:
     checks: list[Check]
     facts: dict[str, sysinfo.FileFacts]
     seconds: float
+    installed: list[tuple[str, str, str]] = field(default_factory=list)
 
     def counts(self) -> dict[str, int]:
         items = [n.level for n in self.network] + [a.level for a in self.autoruns] + \
@@ -795,4 +801,4 @@ def full_report(progress=None) -> Report:
     checks = tampering()
     paths = [u.path for s in sens for u in s.uses if not u.packaged]
     facts = sysinfo.file_facts(paths)
-    return Report(sens, net, auto, tools, exts, checks, facts, time.monotonic() - t0)
+    return Report(sens, net, auto, tools, exts, checks, facts, time.monotonic() - t0, _installed_programs())

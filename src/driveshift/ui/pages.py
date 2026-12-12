@@ -7,12 +7,12 @@ import time
 
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPixmap
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout,
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout, QInputDialog,
                                QHBoxLayout, QHeaderView, QLineEdit, QMenu, QMessageBox, QPushButton, QScrollArea,
                                QSizePolicy, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from .. import APP_NAME, __version__
-from ..core import history, scanner, verify
+from ..core import history, scanner, snapshots, updates, verify
 from ..core.appdata import data_dir, history_path, user_catalog_dir
 from ..core.fsutil import human_size
 from ..core.scanner import ScanItem
@@ -173,6 +173,39 @@ class DashboardPage(Page):
         self.m_links = self._metric(grid, "Links")
         self.body.addLayout(grid)
 
+        story = Card((20, 16, 20, 16), 8)
+        story.add(label("Explain my PC", "section"))
+        self.story_storage = label("", "secondary", wrap=True)
+        self.story_watchdog = label("", "secondary", wrap=True)
+        self.story_health = label("", "secondary", wrap=True)
+        for key, text, line in (("scan", "Folders", self.story_storage), ("watchdog", "Watchdog", self.story_watchdog),
+                                ("tools", "Tools", self.story_health)):
+            jump = button(text, "arrow-right", "ghost")
+            jump.clicked.connect(lambda _=False, page=key: self._open_story_panel(page))
+            row = QHBoxLayout()
+            row.addWidget(line, 1)
+            row.addWidget(jump)
+            story.add(row)
+        self.body.addWidget(story)
+
+        growth = Card((20, 16, 20, 16), 12)
+        growth.add(label("What filled my drive?", "section"))
+        self.growth_from = QComboBox()
+        self.growth_to = QComboBox()
+        self.growth_from.setEnabled(False)
+        self.growth_to.setEnabled(False)
+        self.growth_from.setAccessibleName("Earlier scan")
+        self.growth_to.setAccessibleName("Later scan")
+        growth.add(hbox(vbox(label("Earlier scan", "label"), self.growth_from),
+                        vbox(label("Later scan", "label"), self.growth_to), None, spacing=12))
+        self.growth_rows = QVBoxLayout()
+        self.growth_rows.setSpacing(8)
+        growth.add(self.growth_rows)
+        self.body.addWidget(growth)
+        self._growth_dates = ()
+        self.growth_from.currentIndexChanged.connect(self._show_growth)
+        self.growth_to.currentIndexChanged.connect(self._show_growth)
+
         # Largest + drives
         cols = QHBoxLayout()
         cols.setSpacing(16)
@@ -196,8 +229,108 @@ class DashboardPage(Page):
         self.body.addStretch(1)
 
         self.listen(state.items_changed, self.refresh)
+        self.listen(state.scan_finished, self._refresh_growth)
+        self.listen(state.watchdog_done, self._refresh_story)
+        self.listen(state.tool_changed, self._refresh_story)
         self.listen(state.operation_done, self._after_op)
         self.refresh()
+        self._refresh_growth()
+        self._refresh_story()
+
+    def _open_story_panel(self, page: str) -> None:
+        self.state.navigate.emit(page)
+        if page == "tools":
+            self.state.tools_requested.emit("health")
+
+    def _refresh_story(self, *_):
+        growing = [(delta, path) for path, delta in self.state.growth.items() if delta > 0]
+        if growing:
+            delta, path = max(growing)
+            folder = self.state.items.get(path)
+            name = folder.name if folder else os.path.basename(path) or path
+            self.story_storage.setText(f"{name} grew by {human_size(delta)}, the most of the folders measured in both scans.")
+        else:
+            self.story_storage.setText("No tracked folder growth to highlight. Compare your saved scans below.")
+        changes = self.state.watchdog_changes
+        if changes and changes.previous is not None:
+            self.story_watchdog.setText(f"Watchdog observed {len(changes.added)} new entries and "
+                                        f"{len(changes.sensors)} new camera or microphone records since its previous scan.")
+        else:
+            self.story_watchdog.setText("Watchdog needs two saved scans to show changes.")
+        health = self.state.tool_results.get("health", {})
+        memory = health.get("memory")
+        if memory and memory.get("limit"):
+            self.story_health.setText(f"Windows memory commit was at {memory['used'] / memory['limit']:.0%} of its limit at the last check.")
+        else:
+            self.story_health.setText("Run PC health checks to see memory commit, drive health, and recent errors.")
+
+    def _refresh_growth(self) -> None:
+        self._refresh_story()
+        dates = tuple(s["t"] for s in self.state.snaps)
+        if dates != self._growth_dates:
+            for combo, default in ((self.growth_from, len(dates) - 2), (self.growth_to, len(dates) - 1)):
+                previous = combo.currentData()
+                combo.blockSignals(True)
+                combo.clear()
+                for stamp in dates:
+                    combo.addItem(time.strftime("%d %b %Y, %H:%M", time.localtime(stamp)), stamp)
+                index = combo.findData(previous) if previous in dates else -1
+                # Follow the newest scan if the later selector was already showing the latest one.
+                if combo is self.growth_to and self._growth_dates and previous == self._growth_dates[-1]:
+                    index = -1
+                combo.setCurrentIndex(index if index >= 0 else max(0, default))
+                combo.setEnabled(len(dates) >= 2)
+                combo.blockSignals(False)
+            self._growth_dates = dates
+        self._show_growth()
+
+    def _show_growth(self) -> None:
+        clear_layout(self.growth_rows)
+        if len(self._growth_dates) < 2:
+            self.growth_rows.addWidget(label("Two saved scans are needed. DriveShift keeps one scan per hour.",
+                                             "secondary", wrap=True))
+            return
+        before, after = self.growth_from.currentIndex(), self.growth_to.currentIndex()
+        if before >= after:
+            self.growth_rows.addWidget(label("Choose a later date for the second scan.", "secondary"))
+            return
+        base, newest = self.state.snaps[before], self.state.snaps[after]
+        changes = snapshots.growth(newest.get("sizes", {}), base)
+        growing = sorted(((key, delta) for key, delta in changes.items() if delta > 0), key=lambda row: -row[1])
+        if not growing:
+            self.growth_rows.addWidget(label("No folders measured in both scans grew by at least 1 MB.",
+                                             "secondary", wrap=True))
+            return
+        count = len(growing)
+        self.growth_rows.addWidget(label(f"{count:,} growing {'folder' if count == 1 else 'folders'} measured in both scans",
+                                         "caption"))
+        for key, delta in growing[:10]:
+            it = self.state.items.get(key)
+            path = it.path if it else key
+            details = vbox(ElidedLabel(it.name if it else os.path.basename(path) or path, "strong", Qt.ElideRight),
+                           ElidedLabel(path, "caption"), spacing=2)
+            open_btn = button("View folder" if it else "Analyze folder", "arrow-right", "ghost")
+            open_btn.clicked.connect(lambda _checked=False, p=path: self._open_growth_folder(p))
+            row = QHBoxLayout()
+            row.setSpacing(10)
+            row.addLayout(details, 1)
+            row.addWidget(label(f"+{human_size(delta)}", "size"))
+            row.addWidget(open_btn)
+            self.growth_rows.addLayout(row)
+        if len(growing) > 10:
+            self.growth_rows.addWidget(label("Showing the 10 folders that grew most.", "caption"))
+
+    def _open_growth_folder(self, path: str) -> None:
+        if os.path.normcase(path) in self.state.items:
+            self.state.navigate.emit("scan")
+            self.state.folder_requested.emit(path)
+        elif os.path.isdir(path) and not self.state.analysis_running:
+            self.state.navigate.emit("space")
+            self.state.start_analysis(path)
+        else:
+            message = "Wait for the current Space map scan to finish." if self.state.analysis_running else (
+                "This folder is no longer available at the saved path.")
+            QMessageBox.information(self, "DriveShift", message)
 
     def _metric(self, row: QHBoxLayout, caption: str):
         card = Card((18, 16, 18, 16), 4)
@@ -515,7 +648,17 @@ class ScanPage(Page):
         self.listen(state.items_changed, self._schedule)
         self.listen(state.scan_started, self._scan_state)
         self.listen(state.scan_finished, self._scan_state)
+        self.listen(state.folder_requested, self._focus_folder)
         self._scan_state()
+
+    def _focus_folder(self, path: str) -> None:
+        self.selected = os.path.normcase(path)
+        self.view.set_value("all")
+        self.category.setCurrentIndex(0)
+        self.show_small = True
+        self.search.setText(path)
+        self._timer.stop()
+        self.rebuild()
 
     def _schedule(self, *_):
         self._timer.start(100)
@@ -781,7 +924,7 @@ class HistoryPage(Page):
         self.active = {h.id for h in history.active_moves()}
         self.table.setRowCount(len(self.entries))
         names = {"move": "Moved", "restore": "Moved back", "repair": "Repaired", "clean": "Cleaned",
-                 "unlink": "Removed link"}
+                 "unlink": "Removed link", "recycle": "Recycled"}
         for r, h in enumerate(self.entries):
             result_state = {"ok": "ok", "partial": "warn", "cancelled": "muted"}.get(h.status, "danger")
             result_text = {"ok": "Completed", "partial": "Completed with warnings", "cancelled": "Cancelled",
@@ -1095,6 +1238,15 @@ class AboutPage(Page):
                        "directory junction at the original path, so every program keeps working.", "secondary",
                        wrap=True))
         self.body.addWidget(head)
+        releases = Card((20, 16, 20, 16), 8)
+        self.update_button = button("Check for signed update", "refresh")
+        self.update_button.clicked.connect(self._check_update)
+        releases.add(hbox(label("Releases", "section"), None, self.update_button))
+        self.update_status = label("", "secondary", wrap=True)
+        releases.add(self.update_status)
+        self.body.addWidget(releases)
+        self.listen(state.tool_changed, self._update_state)
+        self._update_state("release")
         steps = Card((20, 18, 20, 18), 14)
         steps.add(label("How a move works", "section"))
         p = theme.current()
@@ -1108,3 +1260,30 @@ class AboutPage(Page):
                            spacing=14))
         self.body.addWidget(steps)
         self.body.addStretch(1)
+
+    def _check_update(self) -> None:
+        repo, ok = QInputDialog.getText(self, "GitHub release source", "Public GitHub repository (owner/repository)",
+                                        text=self.state.settings.extra.get("update_repository", ""))
+        if not ok:
+            return
+        repo = repo.strip()
+        if not updates.valid_repo(repo):
+            QMessageBox.information(self, "GitHub release source", "Enter an owner and repository separated by a slash.")
+            return
+        self.state.settings.extra["update_repository"] = repo
+        try:
+            self.state.settings.save()
+        except OSError as exc:
+            QMessageBox.warning(self, "Could not save release source", str(exc))
+            return
+        self.state.run_tool("release", updates.check_release, repo)
+
+    def _update_state(self, key: str) -> None:
+        if key != "release":
+            return
+        busy = self.state.tool_running(key)
+        self.update_button.setEnabled(not busy)
+        message = self.state.tool_errors.get(key) or self.state.tool_results.get(key)
+        self.update_status.setText("Checking the release and verifying its signature…" if busy else message or
+                                   "Checks a GitHub release and saves a verified update for manual installation. "
+                                   "Requires a signed portable build.")

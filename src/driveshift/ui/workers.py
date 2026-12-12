@@ -7,9 +7,9 @@ import os
 import threading
 import uuid
 
-from PySide6.QtCore import QObject, QThread, QTimer, Signal
+from PySide6.QtCore import QFile, QObject, QThread, QTimer, Signal
 
-from ..core import jobs, scanner
+from ..core import duplicates, history, jobs, scanner
 from ..core.appdata import history_path, jobs_dir
 from ..core.catalog import Catalog
 from ..core.fsutil import Cancelled
@@ -212,6 +212,32 @@ class FuncWorker(QThread):
             self.failed.emit(str(exc))
 
 
+class DuplicateScanWorker(FuncWorker):
+    progress = Signal(str, "qint64")
+
+    def __init__(self, roots: tuple[str, ...], parent=None):
+        self._stop = threading.Event()
+        super().__init__(duplicates.find_duplicates, roots, parent=parent, progress=self._notify,
+                         cancel=self._stop.is_set)
+
+    def _notify(self, phase: str, files: int) -> None:
+        self.progress.emit(phase, files)
+
+    def stop(self) -> None:
+        self._stop.set()
+
+
+def move_file_to_bin(path: str) -> None:
+    size = os.lstat(path).st_size
+    file = QFile(path)
+    if not file.moveToTrash():
+        raise OSError(file.errorString())
+    try:
+        history.append(history.HistoryEntry(op="recycle", source=path, bytes=size, files=1))
+    except OSError:
+        pass
+
+
 class GamesWorker(QThread):
     found = Signal(object)
     measured = Signal(object)
@@ -235,6 +261,10 @@ class GamesWorker(QThread):
             games.measure(res, on_game=self.measured.emit, cancel=self._stop.is_set)
         except Cancelled:
             return
+        try:
+            games.record_storage(res)
+        except OSError:
+            pass
         self.finished_all.emit(res)
 
 
