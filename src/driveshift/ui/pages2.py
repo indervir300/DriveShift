@@ -5,9 +5,9 @@ from __future__ import annotations
 import os
 import time
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QFrame, QHBoxLayout, QMenu, QMessageBox, QProgressBar,
+from PySide6.QtWidgets import (QComboBox, QFileDialog, QFrame, QHBoxLayout, QMenu, QMessageBox, QProgressBar, QPushButton,
                                QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
 from ..core import analyzer, games, insights, scanner
@@ -16,11 +16,12 @@ from ..core.fsutil import human_size
 from ..core.scanner import ScanItem
 from ..core.winapi import empty_recycle_bin, is_admin, list_drives, open_in_explorer, open_uri, system_drive
 from . import theme
+from .game_artwork import GameArtwork, clear_artwork_cache
 from .icons import IconLabel
 from .pages import Page
 from .state import AppState
 from .treemap import HUES, Treemap
-from .widgets import (Callout, Card, CategoryIcon, ElidedLabel, EmptyState, Segmented, Spinner, StatusText, button,
+from .widgets import (Callout, Card, CategoryIcon, ElidedLabel, EmptyState, SearchField, Segmented, Spinner, StatusText, button,
                       clear_layout, divider, hbox, label, vbox)
 
 
@@ -41,11 +42,11 @@ def _list_holder() -> tuple[QWidget, QVBoxLayout]:
 
 
 def _metric(row: QHBoxLayout, caption: str):
-    card = Card((18, 14, 18, 14), 4)
-    card.add(label(caption, "label"))
-    value = label("—", "value")
+    card = Card((14, 12, 14, 12), 4)
+    card.add(ElidedLabel(caption, "label", Qt.ElideRight))
+    value = ElidedLabel("—", "value", Qt.ElideRight)
     card.add(value)
-    sub = label("", "caption")
+    sub = ElidedLabel("", "caption", Qt.ElideRight)
     card.add(sub)
     row.addWidget(card, 1)
     return value, sub
@@ -71,38 +72,40 @@ def _clean_item(path: str, name: str, note: str, size: int, processes=None, admi
 
 
 # ===================================================================== Games
-class GameRow(QFrame):
-    clicked = Signal(object)
-
+class GameRow(QPushButton):
     def __init__(self, g: games.Game, selected: bool, measured: bool):
         super().__init__()
         self.game = g
-        self.setObjectName("Row")
+        self.setObjectName("GameRow")
         self.setProperty("selected", selected)
+        self.setAccessibleName(f"{g.name}, {g.launcher}")
+        self.setAccessibleDescription("Show storage details")
+        self.setToolTip(f"{g.name}\n{g.install_path}")
         self.setCursor(Qt.PointingHandCursor)
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(12, 9, 16, 9)
-        lay.setSpacing(12)
-        lay.addWidget(CategoryIcon("game-dev"))
-        lay.addLayout(vbox(label(g.name, "strong"), ElidedLabel(f"{g.launcher}  ·  {g.install_path}", "caption"),
-                           spacing=2), 1)
-        text, st = game_status(g)
-        s = StatusText(text, st)
-        s.setFixedWidth(130)
-        lay.addWidget(s)
+        lay.setContentsMargins(8, 6, 12, 6)
+        lay.setSpacing(8)
+        lay.addWidget(GameArtwork(g))
+        location = f"  ·  {g.drive}" if g.drive else ""
+        lay.addLayout(vbox(ElidedLabel(g.name, "strong", Qt.ElideRight),
+                           ElidedLabel(f"{g.launcher}{location}", "secondary", Qt.ElideRight), spacing=2), 1)
         data = label(human_size(g.data_size) if measured and g.data else "—", "secondary")
-        data.setFixedWidth(80)
+        data.setFixedWidth(64)
         data.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         lay.addWidget(data)
         size = label(human_size(g.size or g.reported_size) if (measured or g.reported_size) else "—", "size")
-        size.setFixedWidth(80)
+        size.setFixedWidth(64)
         size.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         lay.addWidget(size)
 
-    def mousePressEvent(self, e):
-        if e.button() == Qt.LeftButton:
-            self.clicked.emit(self.game)
-        super().mousePressEvent(e)
+        for child in self.findChildren(QWidget):
+            child.setAttribute(Qt.WA_TransparentForMouseEvents)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter):
+            self.click()
+            return
+        super().keyPressEvent(event)
 
 
 def game_status(g: games.Game) -> tuple[str, str]:
@@ -115,16 +118,16 @@ def game_status(g: games.Game) -> tuple[str, str]:
 
 class GamesPage(Page):
     def __init__(self, state: AppState):
-        super().__init__(state, "Games", "Every installed game across launchers, and the data games hide in "
-                                         "AppData, Saved Games and launcher folders.", scroll=False)
+        super().__init__(state, "Games", "Browse installed games and see how much space their files and hidden data use.",
+                         scroll=False)
         self.scan_btn = button("Rescan", "refresh")
         self.scan_btn.clicked.connect(self.start)
         self.actions.addWidget(self.scan_btn)
         row = QHBoxLayout()
         row.setSpacing(16)
         self.m_games = _metric(row, "Installed games")
-        self.m_sys = _metric(row, "On the system drive")
-        self.m_data = _metric(row, "Hidden game data")
+        self.m_sys = _metric(row, "System drive")
+        self.m_data = _metric(row, "Hidden data")
         self.m_clean = _metric(row, "Safe to clean")
         self.body.addLayout(row)
         self.libs = label("", "secondary", wrap=True)
@@ -133,30 +136,41 @@ class GamesPage(Page):
         split = QHBoxLayout()
         split.setSpacing(16)
         card = Card((6, 6, 6, 6), 0)
+        self.search = SearchField("Search games or launchers")
+        self.search.setAccessibleName("Search games or launchers")
+        card.add(hbox(self.search, margins=(8, 8, 8, 8)))
         head = QHBoxLayout()
-        head.setContentsMargins(56, 6, 22, 8)
-        head.setSpacing(12)
+        head.setContentsMargins(88, 6, 16, 8)
+        head.setSpacing(8)
         head.addWidget(label("GAME", "th"), 1)
-        for text, w in (("LOCATION", 130), ("DATA", 80), ("SIZE", 80)):
+        for text in ("DATA", "SIZE"):
             h = label(text, "th")
-            h.setFixedWidth(w)
-            if text != "LOCATION":
-                h.setAlignment(Qt.AlignRight)
+            h.setFixedWidth(64)
+            h.setAlignment(Qt.AlignRight)
             head.addWidget(h)
         card.add(head)
         card.add(divider())
         holder, self.rows = _list_holder()
-        card.add(_scroll(holder), 1)
+        self.game_list = _scroll(holder)
+        card.add(self.game_list, 1)
         split.addWidget(card, 1)
-        self.inspector = Card((20, 20, 20, 20), 14)
-        self.inspector.setFixedWidth(360)
-        split.addWidget(self.inspector)
+        details = Card((4, 4, 4, 4), 0)
+        details.setFixedWidth(316)
+        self.inspector = QWidget()
+        self.details = QVBoxLayout(self.inspector)
+        self.details.setContentsMargins(15, 15, 15, 15)
+        self.details.setSpacing(12)
+        self.detail_scroll = _scroll(self.inspector)
+        details.add(self.detail_scroll, 1)
+        split.addWidget(details)
         self.body.addLayout(split, 1)
         self.selected: str | None = None
+        self._inspected: str | None = None
         self.measured: set[str] = set()
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self.rebuild)
+        self.search.textChanged.connect(self._search_changed)
         self.listen(state.games_found, self._found)
         self.listen(state.games_measured, self._measured)
         self.listen(state.games_done, self._done)
@@ -184,6 +198,11 @@ class GamesPage(Page):
         self.scan_btn.setText("Scanning..." if on else "Rescan")
 
     def _found(self, res):
+        clear_artwork_cache()
+        self.rebuild()
+
+    def _search_changed(self):
+        self.game_list.verticalScrollBar().setValue(0)
         self.rebuild()
 
     def _measured(self, g):
@@ -191,12 +210,15 @@ class GamesPage(Page):
         self._timer.start(150)
 
     def _done(self, res):
+        self._timer.stop()
         self.measured = {g.key for g in res.games}
         self._busy(False)
         self.rebuild()
 
     def rebuild(self):
         res = self.state.games
+        focused = self.focusWidget()
+        focused_key = focused.game.key if isinstance(focused, GameRow) else None
         clear_layout(self.rows)
         if res is None:
             self.rows.addWidget(EmptyState("search", "Looking for games", "Reading Steam, Epic, GOG, Ubisoft, EA, "
@@ -205,15 +227,24 @@ class GamesPage(Page):
             self._inspect(None)
             return
         gl = sorted(res.games, key=lambda g: g.size or g.reported_size, reverse=True)
-        for g in gl:
-            r = GameRow(g, g.key == self.selected, g.key in self.measured)
-            r.clicked.connect(self._select)
+        query = self.search.text().strip().casefold()
+        matches = [g for g in gl if query in f"{g.name} {g.launcher} {g.install_path}".casefold()]
+        sel = next((g for g in matches if g.key == self.selected), matches[0] if matches else None)
+        if not query:
+            self.selected = sel.key if sel else None
+        for g in matches:
+            r = GameRow(g, g is sel, g.key in self.measured)
+            r.clicked.connect(lambda checked=False, game=g: self._select(game))
             self.rows.addWidget(r)
+            if g.key == focused_key:
+                r.setFocus(Qt.OtherFocusReason)
         if not gl:
             self.rows.addWidget(EmptyState("cat-game-dev", "No games found",
                                            "DriveShift reads the libraries of the common launchers. Games installed "
                                            "by hand can be added on the Folders page."))
-        if res.orphans:
+        elif not matches:
+            self.rows.addWidget(EmptyState("search", "No games match", "Try another game or launcher name."))
+        if res.orphans and not query:
             self.rows.addSpacing(10)
             self.rows.addWidget(label("  Data left by games that are no longer installed", "th"))
             for o in sorted(res.orphans, key=lambda o: o.size, reverse=True):
@@ -224,19 +255,15 @@ class GamesPage(Page):
         self.m_games[0].setText(str(len(gl)))
         self.m_games[1].setText(f"{human_size(total)} installed")
         self.m_sys[0].setText(human_size(sum(g.size or g.reported_size for g in on_sys)))
-        self.m_sys[1].setText(f"{len(on_sys)} game(s)")
+        self.m_sys[1].setText(f"{len(on_sys)} {'game' if len(on_sys) == 1 else 'games'}")
         data = sum(g.data_size for g in gl) + sum(o.size for o in res.orphans)
         self.m_data[0].setText(human_size(data))
-        self.m_data[1].setText("Saves, shader caches, logs, mods")
+        self.m_data[1].setText("Saves, caches, mods")
         self.m_clean[0].setText(human_size(sum(g.cleanable_size for g in gl)))
-        self.m_clean[1].setText("Shader caches, logs, crash reports")
+        self.m_clean[1].setText("Caches and logs")
         libs = [f"{l.launcher}: {l.path} ({l.games})" for l in res.libraries]
         launchers = ", ".join(res.launchers) or "none"
         self.libs.setText(f"Launchers found: {launchers}" + ("   ·   Libraries: " + "   ".join(libs) if libs else ""))
-        sel = next((g for g in gl if g.key == self.selected), gl[0] if gl else None)
-        if sel and not self.selected:
-            self.selected = sel.key
-            self._mark()
         self._inspect(sel)
 
     def _orphan_row(self, o: games.GameData) -> QWidget:
@@ -267,7 +294,11 @@ class GamesPage(Page):
                 w.style().polish(w)
 
     def _inspect(self, g: games.Game | None):
-        lay = self.inspector.lay
+        key = g.key if g else None
+        if key != self._inspected:
+            self.detail_scroll.verticalScrollBar().setValue(0)
+        self._inspected = key
+        lay = self.details
         clear_layout(lay)
         if g is None:
             lay.addWidget(EmptyState("cat-game-dev", "No game selected", "Select a game to see its install folder "
@@ -275,8 +306,8 @@ class GamesPage(Page):
             lay.addStretch(1)
             return
         measured = g.key in self.measured
-        lay.addLayout(hbox(CategoryIcon("game-dev", 40), vbox(label(g.name, "section", wrap=True),
-                                                              label(g.launcher, "caption"), spacing=2), spacing=12))
+        lay.addWidget(GameArtwork(g, banner=True))
+        lay.addLayout(vbox(label(g.name, "section", wrap=True), label(g.launcher, "secondary"), spacing=2))
         text, st = game_status(g)
         lay.addLayout(hbox(vbox(label("Install size", "label"),
                                 label(human_size(g.size or g.reported_size) if measured or g.reported_size else "—",
@@ -332,7 +363,8 @@ class SpacePage(Page):
         super().__init__(state, "Space map", "See exactly what fills a drive: every folder sized, the largest "
                                              "files, and big folders nobody has touched in months.", scroll=False)
         self.target = QComboBox()
-        self.target.setMinimumWidth(200)
+        self.target.setMinimumWidth(224)
+        self.target.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         for d in list_drives():
             self.target.addItem(f"{d.letter}  {d.label or 'Local disk'}  ({human_size(d.used)} used)", d.root)
         self.target.addItem("Choose a folder...", "")
@@ -358,24 +390,31 @@ class SpacePage(Page):
         # 1: progress
         prog = QWidget()
         pl = QVBoxLayout(prog)
-        pl.addStretch(1)
-        pc = Card((24, 20, 24, 20), 10)
-        pc.setMaximumWidth(620)
-        self.p_title = label("Analyzing...", "section")
-        pc.add(hbox(Spinner(18), self.p_title, None, spacing=12))
+        pl.setContentsMargins(0, 0, 0, 0)
+        pl.setSpacing(12)
+        self.p_title = label("Analyzing storage", "section")
+        self.p_cancel = button("Cancel")
+        self.p_cancel.clicked.connect(self.cancel)
+        pl.addLayout(hbox(self.p_title, None, self.p_cancel))
+
+        self.p_root = ElidedLabel("", "secondary")
+        self.p_stats = ElidedLabel("", "secondary", Qt.ElideRight)
+        self.p_stats.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        metrics = hbox(spacing=16)
+        metrics.addWidget(self.p_root, 3)
+        metrics.addWidget(self.p_stats, 2)
+        pl.addLayout(metrics)
+
         bar = QProgressBar()
         bar.setRange(0, 0)
         bar.setTextVisible(False)
-        pc.add(bar)
-        self.p_stats = label("", "secondary")
-        pc.add(self.p_stats)
-        self.p_path = ElidedLabel("", "caption")
-        pc.add(self.p_path)
-        cancel = button("Cancel")
-        cancel.clicked.connect(self.cancel)
-        pc.add(hbox(None, cancel))
-        pl.addWidget(pc, 0, Qt.AlignHCenter)
-        pl.addStretch(2)
+        bar.setAccessibleName("Storage analysis in progress")
+        pl.addWidget(bar)
+        self.p_path = ElidedLabel("", "secondary")
+        folder = hbox(label("Last scanned folder", "label"), spacing=12)
+        folder.addWidget(self.p_path, 1)
+        pl.addLayout(folder)
+        pl.addStretch(1)
         self.stack.addWidget(prog)
         # 2: results
         res = QWidget()
@@ -416,13 +455,12 @@ class SpacePage(Page):
         self.stack.addWidget(res)
 
         self.path: list[analyzer.Node] = []
-        self._t0 = time.monotonic()
-        self.listen(state.analysis_progress, self._progress)
+        self.listen(state.analysis_started, self._show_progress)
+        self.listen(state.analysis_progress, self._update_progress)
         self.listen(state.analysis_done, self._done)
         self.listen(state.analysis_failed, self._failed)
         if state.analysis_running:
-            self.stack.setCurrentIndex(1)
-            self.go_btn.setEnabled(False)
+            self._show_progress()
         elif state.analysis is not None:
             self._show(state.analysis)
 
@@ -438,30 +476,47 @@ class SpacePage(Page):
 
     def start(self):
         root = self.target.currentData() or system_drive() + "\\"
-        if self.state.analysis_running:
-            return
-        self.stack.setCurrentIndex(1)
-        self.p_title.setText(f"Analyzing {root}")
-        self.go_btn.setEnabled(False)
-        self._t0 = time.monotonic()
         self.state.start_analysis(root)
+
+    def _show_progress(self, *_):
+        scan = self.state.analysis_scan
+        if scan is None:
+            return
+        index = self.target.findData(scan.root)
+        if index == -1:
+            index = self.target.count() - 1
+            self.target.insertItem(index, scan.root, scan.root)
+        self.target.setCurrentIndex(index)
+        self.stack.setCurrentIndex(1)
+        self.go_btn.setEnabled(False)
+        self.target.setEnabled(False)
+        self._update_progress()
 
     def cancel(self):
         self.state.cancel_analysis()
+        self._update_progress()
 
-    def _progress(self, files, total, path):
-        self.p_stats.setText(f"{files:,} files  ·  {human_size(total)}  ·  {time.monotonic() - self._t0:.0f} s")
-        self.p_path.setText(path)
+    def _update_progress(self, *_):
+        scan = self.state.analysis_scan
+        if scan is None:
+            return
+        self.p_title.setText("Cancelling analysis…" if scan.cancelling else "Analyzing storage")
+        self.p_cancel.setEnabled(not scan.cancelling)
+        self.p_root.setText(scan.root)
+        elapsed = time.monotonic() - scan.started_at
+        self.p_stats.setText(f"{scan.files:,} files  ·  {human_size(scan.bytes_scanned)}  ·  {elapsed:.0f} s")
+        self.p_path.setText(scan.path or "—")
 
     def _failed(self, msg):
         self.go_btn.setEnabled(True)
+        self.target.setEnabled(True)
         self.stack.setCurrentIndex(2 if self.state.analysis else 0)
         if msg != "cancelled":
             QMessageBox.warning(self, "DriveShift", f"Analysis failed: {msg}")
 
     def _done(self, a):
         self.go_btn.setEnabled(True)
-        self.state.analysis = a
+        self.target.setEnabled(True)
         self._show(a)
 
     def _show(self, a: analyzer.Analysis):

@@ -5,18 +5,19 @@ from __future__ import annotations
 import os
 import time
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtCore import QRect, Qt, QTimer
+from PySide6.QtGui import QGuiApplication, QPainter, QPixmap
 from PySide6.QtWidgets import (QDialog, QFrame, QHBoxLayout, QMessageBox, QVBoxLayout, QWidget)
 
 from ..core import privacy, watchdog
 from ..core.fsutil import human_size
 from ..core.winapi import is_admin, open_in_explorer, open_uri
 from . import theme
-from .icons import IconLabel
+from .file_icon import read_file_icon
+from .icons import IconLabel, pixmap
 from .pages import Page, make_table
 from .state import AppState
-from .widgets import (Callout, Card, ElidedLabel, EmptyState, Segmented, Spinner, StatusText, button, clear_layout,
+from .widgets import (Callout, Card, ElidedLabel, EmptyState, SearchField, Segmented, Spinner, StatusText, button, clear_layout,
                       divider, hbox, label, vbox)
 from .winstyle import apply_title_bar
 
@@ -121,16 +122,40 @@ class _Section:
                       margins=(20, 14, 20, 14), spacing=10))
 
 
+class _AppIcon(QFrame):
+    def __init__(self, path: str, fallback: str):
+        super().__init__()
+        self.path = path
+        self.fallback = fallback
+        self.setFixedSize(32, 32)
+        pal = theme.current()
+        self.setStyleSheet(f"background: {pal.hover}; border: 1px solid {pal.border}; border-radius: 7px;")
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        art = read_file_icon(self.path, fixed_drive_only=True) if self.path else None
+        if art is not None and not art.isNull():
+            icon, edge = QPixmap.fromImage(art), 22
+        else:
+            icon, edge = pixmap(self.fallback, theme.current().text2, 16, self.devicePixelRatioF()), 16
+        inset = (self.width() - edge) // 2
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.SmoothPixmapTransform)
+        painter.drawPixmap(QRect(inset, inset, edge, edge), icon)
+
+
 def _row(icon_name: str, title: str, sub: str, right: list, reasons=None, icon_color: str | None = None,
-         title_extra: QWidget | None = None) -> QFrame:
+         title_extra: QWidget | None = None, *, app_path: str | None = None) -> QFrame:
     row = QFrame()
     row.setObjectName("Row")
     lay = QHBoxLayout(row)
     lay.setContentsMargins(20, 11, 16, 11)
     lay.setSpacing(12)
-    lay.addWidget(IconLabel(icon_name, icon_color or theme.current().text2, 18), 0, Qt.AlignTop)
+    glyph = (IconLabel(icon_name, icon_color or theme.current().text2, 18) if app_path is None
+             else _AppIcon(app_path, icon_name))
+    lay.addWidget(glyph, 0, Qt.AlignTop)
     col = vbox(spacing=2)
-    t = hbox(label(title, "strong"), spacing=8)
+    t = hbox(label(title, "strong", wrap=app_path is not None), spacing=8)
     if title_extra is not None:
         t.addWidget(title_extra)
     t.addStretch(1)
@@ -178,6 +203,13 @@ class WatchdogPage(Page):
         self.m_online = self._metric(row, "Programs online")
         self.body.addLayout(row)
 
+        self.search = SearchField("Search apps, startup entries or extensions")
+        self.search.setAccessibleName("Search Watchdog findings")
+        self.body.addWidget(self.search)
+        self._search_timer = QTimer(self, singleShot=True, interval=160)
+        self.search.textChanged.connect(lambda _: self._search_timer.start())
+        self._search_timer.timeout.connect(self._render_report)
+
         self.s_sensors = _Section(self.body, "Camera, microphone, location and screen",
                                   "Windows logs every app that uses these. Apps that are using one right now are "
                                   "listed first.")
@@ -205,10 +237,10 @@ class WatchdogPage(Page):
     @staticmethod
     def _metric(row, caption):
         card = Card((18, 14, 18, 14), 4)
-        card.add(label(caption, "label"))
+        card.add(ElidedLabel(caption, "label", Qt.ElideRight))
         v = label("—", "value")
         card.add(v)
-        s = label("", "caption")
+        s = ElidedLabel("", "caption", Qt.ElideRight)
         card.add(s)
         row.addWidget(card, 1)
         return v, s
@@ -228,6 +260,8 @@ class WatchdogPage(Page):
         self.status.set(text + "...", "info", "radar")
 
     def _done(self, r: watchdog.Report):
+        self._search_timer.stop()
+        read_file_icon.cache_clear()
         self._busy(False)
         c = r.counts()
         in_use = [u for s in r.sensors for u in s.uses if u.in_use]
@@ -235,14 +269,15 @@ class WatchdogPage(Page):
         pal = theme.current()
         self.m_attention[0].setText(str(c[watchdog.DANGER]))
         self.m_attention[0].setStyleSheet(f"color: {pal.danger};" if c[watchdog.DANGER] else "")
-        self.m_attention[1].setText("Unusual or risky findings")
+        self.m_attention[1].setText("Unusual activity")
         self.m_look[0].setText(str(c[watchdog.WARN]))
-        self.m_look[1].setText("Unsigned, broad access, exposed")
+        self.m_look[1].setText("Items to review")
         self.m_sensors[0].setText(str(len(in_use)) if in_use else "None")
         self.m_sensors[0].setStyleSheet(f"color: {pal.danger};" if in_use else "")
         self.m_sensors[1].setText(", ".join(sorted({u.label for u in in_use})) or "Nothing is recording now")
         self.m_online[0].setText(str(len(online)))
-        self.m_online[1].setText(f"{sum(len(n.remotes) for n in online)} internet connections")
+        connections = sum(len(n.remotes) for n in online)
+        self.m_online[1].setText(f"{connections} {'connection' if connections == 1 else 'connections'}")
         if c[watchdog.DANGER]:
             self.status.set(f"<b>{c[watchdog.DANGER]} finding(s) need your attention.</b> Each one says why. A "
                             "finding is not proof of malware; check that you recognise the program.", "danger")
@@ -251,6 +286,12 @@ class WatchdogPage(Page):
                             f"{r.seconds:.0f} s.", "ok")
         else:
             self.status.set(f"<b>Nothing unusual found.</b> Scanned in {r.seconds:.0f} s.", "ok")
+        self._render_report()
+
+    def _render_report(self):
+        r = self.state.watchdog
+        if r is None:
+            return
         self._render_sensors(r)
         self._render_net(r)
         self._render_autoruns()
@@ -258,13 +299,29 @@ class WatchdogPage(Page):
         self._render_ext(r)
         self._render_checks(r)
 
+    def _matches(self, *fields: str) -> bool:
+        query = self.search.text().strip().casefold()
+        return not query or query in " ".join(fields).casefold()
+
+    def _empty(self, section: _Section, text: str):
+        if self.search.text().strip():
+            section.message("No matches in this section.", "search", "muted")
+        else:
+            section.message(text)
+
     # ----------------------------------------------------------- sensors
     def _render_sensors(self, r):
         s = self.s_sensors
         s.clear()
         any_rows = False
         for st in r.sensors:
-            if not st.uses:
+            seen, uses = set(), []
+            for u in st.uses:                      # one row per app, newest first (in-use sorts first)
+                name = watchdog.describe_app(u.path, r.facts) if not u.packaged else u.app
+                if name.casefold() not in seen and self._matches(name, u.path, st.label):
+                    seen.add(name.casefold())
+                    uses.append((name, u))
+            if not uses:
                 continue
             any_rows = True
             head = QFrame()
@@ -275,18 +332,11 @@ class WatchdogPage(Page):
             hl.addWidget(label(st.label, "strong"))
             hl.addWidget(StatusText("Allowed" if st.allowed else "Blocked", "info" if st.allowed else "muted"))
             hl.addStretch(1)
-            hl.addWidget(label(f"{len(st.uses)} app(s) used it", "caption"))
+            hl.addWidget(label(f"{len(uses)} app(s) used it", "caption"))
             b = button("Settings", "external", "ghost")
             b.clicked.connect(lambda _=False, u=SENSOR_URI.get(st.sensor, "ms-settings:privacy"): _open(u))
             hl.addWidget(b)
             s.add(head)
-            seen, uses = set(), []
-            for u in st.uses:                      # one row per app, newest first (in-use sorts first)
-                name = watchdog.describe_app(u.path, r.facts) if not u.packaged else u.app
-                if name.lower() not in seen:
-                    seen.add(name.lower())
-                    uses.append((name, u))
-            hl.itemAt(hl.count() - 2).widget().setText(f"{len(uses)} app(s) used it")
             for name, u in uses[:6]:
                 dur = ""
                 if u.last_stop > u.last_start > 0:
@@ -298,8 +348,7 @@ class WatchdogPage(Page):
                     right.append(_icon_btn("external", "Show in File Explorer", _reveal(u.path)))
                 extra = _badge("IN USE NOW", "danger") if u.in_use else None
                 sub = f"{when}  ·  {u.path}" + ("" if u.exists else "  ·  no longer installed")
-                row = _row("chevron-right", name, sub, right, title_extra=extra,
-                           icon_color=theme.current().text3)
+                row = _row("monitor", name, sub, right, title_extra=extra, app_path="" if u.packaged else u.path)
                 row.layout().setContentsMargins(46, 6, 16, 6)
                 s.card.add(row)
             if len(uses) > 6:
@@ -307,15 +356,21 @@ class WatchdogPage(Page):
                 more.setContentsMargins(46, 0, 0, 8)
                 s.card.add(more)
         if not any_rows:
-            s.message("No app has used the camera, microphone, location or screen capture.")
+            self._empty(s, "No app has used the camera, microphone, location or screen capture.")
 
     # ----------------------------------------------------------- network
     def _render_net(self, r):
         s = self.s_net
         s.clear()
-        items = [n for n in r.network if n.remotes or n.level != watchdog.OK]
+        items = []
+        for n in r.network:
+            names = [n.name, n.path]
+            if n.facts:
+                names.extend((n.facts.desc, n.facts.signer))
+            if (n.remotes or n.level != watchdog.OK) and self._matches(*names):
+                items.append(n)
         if not items:
-            s.message("No program has an internet connection right now.")
+            self._empty(s, "No program has an internet connection right now.")
             return
         for n in items[:40]:
             f = n.facts
@@ -338,7 +393,7 @@ class WatchdogPage(Page):
             extra = _badge(LEVEL_TEXT[n.level][0], LEVEL_TEXT[n.level][1]) if n.level in (watchdog.WARN,
                                                                                           watchdog.DANGER) else None
             s.add(_row("globe", title, "  ·  ".join(parts), right,
-                       [x for x in n.reasons if x[0] != watchdog.OK], title_extra=extra))
+                       [x for x in n.reasons if x[0] != watchdog.OK], title_extra=extra, app_path=n.path))
 
     # ----------------------------------------------------------- autoruns
     def _render_autoruns(self):
@@ -348,7 +403,7 @@ class WatchdogPage(Page):
             return
         s.clear()
         mode = self.auto_filter.value()
-        items = r.autoruns
+        items = [a for a in r.autoruns if self._matches(a.name, a.publisher, a.command, KIND_TEXT.get(a.kind, a.kind))]
         if mode == "review":
             items = [a for a in items if a.level in (watchdog.WARN, watchdog.DANGER) or
                      (a.level == watchdog.INFO and a.kind in ("run", "startup"))]
@@ -356,7 +411,7 @@ class WatchdogPage(Page):
             items = [a for a in items if not a.microsoft and not a.extra.get("microsoft_path")]
         items = sorted(items, key=lambda a: (watchdog.RANK[a.level], not a.enabled, a.kind, a.name.lower()))
         if not items:
-            s.message("Nothing here needs review." if mode == "review" else "No entries.")
+            self._empty(s, "Nothing here needs review." if mode == "review" else "No entries.")
         for a in items[:150]:
             pub = a.publisher or ("Microsoft" if a.extra.get("microsoft_path") else "Unknown publisher")
             sub = f"{KIND_TEXT.get(a.kind, a.kind)}  ·  {pub}  ·  {a.command}"
@@ -375,7 +430,7 @@ class WatchdogPage(Page):
             extra = _badge(LEVEL_TEXT[a.level][0], LEVEL_TEXT[a.level][1]) if a.level in (watchdog.WARN,
                                                                                           watchdog.DANGER) else None
             name = a.name if a.kind != "task" else a.extra.get("task", a.name)
-            s.add(_row("power", name, sub, right, a.reasons, title_extra=extra))
+            s.add(_row("power", name, sub, right, a.reasons, title_extra=extra, app_path=a.exe))
         if len(items) > 150:
             s.message(f"{len(items) - 150} more not shown.", "info", "info")
 
@@ -397,10 +452,11 @@ class WatchdogPage(Page):
     def _render_tools(self, r):
         s = self.s_tools
         s.clear()
-        if not r.tools:
-            s.message("No remote-access, keylogging or employee-monitoring software found.")
+        tools = [t for t in r.tools if self._matches(t.name, *t.running, *t.installed)]
+        if not tools:
+            self._empty(s, "No remote-access, keylogging or employee-monitoring software found.")
             return
-        for t in r.tools:
+        for t in tools:
             kind = "Monitoring / keylogging" if t.category == "monitor" else "Remote access"
             bits = [kind]
             if t.running:
@@ -418,29 +474,34 @@ class WatchdogPage(Page):
             path = next((p for p in t.running if os.path.isabs(p)), "")
             right = [_icon_btn("external", "Show in File Explorer", _reveal(path))] if path else []
             s.add(_row("eye", t.name, "  ·  ".join(bits), right, reasons,
-                       title_extra=_badge(LEVEL_TEXT[t.level][0], LEVEL_TEXT[t.level][1])))
+                       title_extra=_badge(LEVEL_TEXT[t.level][0], LEVEL_TEXT[t.level][1]), app_path=path))
 
     def _render_ext(self, r):
         s = self.s_ext
         s.clear()
-        if not r.extensions:
-            s.message("No browser extensions found.")
+        extensions = [e for e in r.extensions if self._matches(e.name, e.browser, e.profile, e.id)]
+        if not extensions:
+            self._empty(s, "No browser extensions found.")
             return
-        for e in r.extensions:
+        for e in extensions:
             bits = [f"{e.browser} · {e.profile}", f"v{e.version}"]
             if not e.enabled:
                 bits.append("disabled")
             extra = _badge(LEVEL_TEXT[e.level][0], LEVEL_TEXT[e.level][1]) if e.enabled and e.level in (
                 watchdog.WARN, watchdog.DANGER) else None
             right = [_icon_btn("external", "Open the extension's folder", _reveal(e.path))]
-            s.add(_row("puzzle", e.name, "  ·  ".join(bits), right, e.reasons if e.enabled else [], title_extra=extra))
+            s.add(_row("puzzle", e.name, "  ·  ".join(bits), right, e.reasons if e.enabled else [], title_extra=extra,
+                       app_path=""))
 
     def _render_checks(self, r):
         s = self.s_checks
         s.clear()
         icon = {watchdog.OK: "check-circle", watchdog.INFO: "info", watchdog.WARN: "alert", watchdog.DANGER: "x-circle"}
         state = {watchdog.OK: "ok", watchdog.INFO: "info", watchdog.WARN: "warn", watchdog.DANGER: "danger"}
-        for c in r.checks:
+        checks = [c for c in r.checks if self._matches(c.title, c.detail)]
+        if not checks:
+            self._empty(s, "No network or protection checks available.")
+        for c in checks:
             right = []
             if c.action:
                 b = button("Open", "external", "ghost")

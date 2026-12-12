@@ -4,6 +4,8 @@ that open operation dialogs. Pages read from it and listen to its signals."""
 from __future__ import annotations
 
 import os
+import time
+from dataclasses import dataclass, field
 
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QMessageBox, QWidget
@@ -16,6 +18,16 @@ from ..core.fsutil import human_size
 from ..core.scanner import ScanItem
 from .dialogs import CleanConfirmDialog, OperationDialog
 from .workers import AnalyzeWorker, FuncWorker, GamesWorker, ScanWorker
+
+
+@dataclass
+class AnalysisScan:
+    root: str
+    started_at: float = field(default_factory=time.monotonic)
+    files: int = 0
+    bytes_scanned: int = 0
+    path: str = ""
+    cancelling: bool = False
 
 
 class AppState(QObject):
@@ -55,6 +67,7 @@ class AppState(QObject):
         # results of the other analyses, kept here so they survive a theme switch
         self.games = None
         self.analysis = None
+        self.analysis_scan: AnalysisScan | None = None
         self.insights = None
         self.hidden = None
         self.watchdog = None
@@ -198,26 +211,39 @@ class AppState(QObject):
         return self._alive("_ins_w")
 
     def start_analysis(self, root: str) -> None:
-        if self._alive("_an_w"):
+        if self.analysis_scan is not None or self._alive("_an_w"):
             return
+        self.analysis_scan = AnalysisScan(root)
         self._an_w = AnalyzeWorker(root, self)
-        self._an_w.progress.connect(self.analysis_progress.emit)
+        self._an_w.progress.connect(self._analysis_progress)
         self._an_w.done.connect(self._analysis_ready)
-        self._an_w.failed.connect(self.analysis_failed.emit)
+        self._an_w.failed.connect(self._analysis_failed)
         self._an_w.start()
         self.analysis_started.emit(root)
 
+    def _analysis_progress(self, files: int, total: int, path: str) -> None:
+        scan = self.analysis_scan
+        if scan is not None:
+            scan.files, scan.bytes_scanned, scan.path = files, total, path
+            self.analysis_progress.emit(files, total, path)
+
     def _analysis_ready(self, a) -> None:
+        self.analysis_scan = None
         self.analysis = a
         self.analysis_done.emit(a)
 
+    def _analysis_failed(self, message: str) -> None:
+        self.analysis_scan = None
+        self.analysis_failed.emit(message)
+
     def cancel_analysis(self) -> None:
-        if self._alive("_an_w"):
+        if self.analysis_scan is not None:
+            self.analysis_scan.cancelling = True
             self._an_w.stop()
 
     @property
     def analysis_running(self) -> bool:
-        return self._alive("_an_w")
+        return self.analysis_scan is not None
 
     def start_watchdog(self) -> None:
         from ..core import sysinfo, watchdog

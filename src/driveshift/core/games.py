@@ -91,6 +91,8 @@ class Game:
     data: list[GameData] = field(default_factory=list)
     is_link: bool = False
     link_target: str = ""
+    artwork: tuple[str, ...] = ()
+    icon_path: str = ""
 
     @property
     def key(self) -> str:
@@ -206,6 +208,39 @@ def steam_root() -> str | None:
     return os.path.normpath(p) if p and os.path.isdir(p) else None
 
 
+def _steam_artwork(root: str, app_id: str) -> tuple[str, ...]:
+    if not app_id.isascii() or not app_id.isdecimal():
+        return ()
+    cache = os.path.join(root, "appcache", "librarycache")
+    app_cache = os.path.join(cache, app_id)
+    # Steam has used flat files, app folders and content-hash subfolders.
+    subfolders = sorted(folder for folder in glob.glob(os.path.join(app_cache, "*")) if os.path.isdir(folder))
+    paths = []
+    for name in ("header.jpg", "library_header.jpg", "library_hero.jpg", "library_hero_2x.jpg",
+                 "library_600x900.jpg", "library_capsule.jpg", "library_600x900_2x.jpg", "icon.jpg"):
+        candidates = [os.path.join(app_cache, name), os.path.join(cache, f"{app_id}_{name}")]
+        candidates.extend(os.path.join(folder, name) for folder in subfolders)
+        paths.extend(path for path in candidates if os.path.isfile(path))
+    return tuple(paths)
+
+
+def _install_icon(install_path: str, value: object) -> str:
+    """Accept an executable or icon file identified by launcher metadata inside the install."""
+    if not isinstance(value, str) or not value.strip():
+        return ""
+    # DisplayIcon can be quoted and end with a resource index.
+    value = re.sub(r",\s*-?\d+$", "", value.strip()).strip('"')
+    root = os.path.normcase(os.path.abspath(install_path))
+    path = os.path.abspath(os.path.join(root, os.path.expandvars(value)))
+    try:
+        if os.path.commonpath([root, os.path.normcase(path)]) == root:
+            if os.path.splitext(path)[1].lower() in (".exe", ".ico") and os.path.isfile(path):
+                return path
+    except ValueError:  # paths on different drives
+        pass
+    return ""
+
+
 def steam_games() -> tuple[list[Game], list[Library]]:
     root = steam_root()
     if not root:
@@ -229,7 +264,8 @@ def steam_games() -> tuple[list[Game], list[Library]]:
             path = os.path.join(apps, "common", inst)
             if not os.path.isdir(path):
                 continue
-            g = Game(name, "Steam", path, appid, reported_size=int(st.get("SizeOnDisk") or 0))
+            g = Game(name, "Steam", path, appid, reported_size=int(st.get("SizeOnDisk") or 0),
+                     artwork=_steam_artwork(root, appid))
             for kind, sub in ((SHADERS, "shadercache"), (WORKSHOP, os.path.join("workshop", "content"))):
                 d = os.path.join(apps, sub, appid)
                 if appid and os.path.isdir(d):
@@ -258,7 +294,8 @@ def epic_games() -> tuple[list[Game], list[Library]]:
         if "plugins" in cats or "engines" in cats:
             continue
         games.append(Game(m.get("DisplayName") or os.path.basename(path), "Epic Games", os.path.normpath(path),
-                          m.get("AppName", ""), reported_size=int(m.get("InstallSize") or 0)))
+                          m.get("AppName", ""), reported_size=int(m.get("InstallSize") or 0),
+                          icon_path=_install_icon(path, m.get("LaunchExecutable"))))
         roots.add(os.path.dirname(os.path.normpath(path)))
     return games, [Library("Epic Games", r, sum(1 for g in games if os.path.dirname(g.install_path) == r))
                    for r in sorted(roots)]
@@ -271,7 +308,8 @@ def gog_games() -> list[Game]:
         v = _reg_values(winreg.HKEY_LOCAL_MACHINE, base + "\\" + sub)
         path = v.get("path") or v.get("PATH")
         if path and os.path.isdir(path):
-            out.append(Game(v.get("gameName") or v.get("GAMENAME") or sub, "GOG", os.path.normpath(path), sub))
+            out.append(Game(v.get("gameName") or v.get("GAMENAME") or sub, "GOG", os.path.normpath(path), sub,
+                            icon_path=_install_icon(path, v.get("exe") or v.get("EXE"))))
     return out
 
 
@@ -344,7 +382,8 @@ def registry_games(known: set[str]) -> list[Game]:
         elif PUBLISHERS.search(pub):
             launcher = "Other"
         if launcher:
-            g = Game(name, launcher, path, reported_size=int(v.get("EstimatedSize") or 0) * 1024)
+            g = Game(name, launcher, path, reported_size=int(v.get("EstimatedSize") or 0) * 1024,
+                     icon_path=_install_icon(path, v.get("DisplayIcon")))
             out.append(g)
             known.add(os.path.normcase(path))
     return out

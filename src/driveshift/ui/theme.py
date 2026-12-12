@@ -144,6 +144,13 @@ QPushButton[variant="link"] {{ background: transparent; border: none; color: {p.
 QPushButton[variant="link"]:hover {{ text-decoration: underline; }}
 QPushButton[iconOnly="true"] {{ padding: 0; min-width: 30px; max-width: 30px; }}
 QPushButton::menu-indicator {{ image: none; width: 0; }}
+QPushButton#GameRow {{ background: transparent; border: 1px solid transparent; border-radius: 8px;
+                       padding: 0; min-height: 54px; }}
+QPushButton#GameRow:hover {{ background: {p.hover}; }}
+QPushButton#GameRow[selected="true"], QPushButton#GameRow:pressed {{
+    background: {p.active}; border-color: {p.border_strong};
+}}
+QPushButton#GameRow:focus {{ border-color: {p.accent}; }}
 
 /* ---- inputs ---- */
 QLineEdit, QSpinBox, QComboBox {{
