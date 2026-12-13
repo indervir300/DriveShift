@@ -68,7 +68,7 @@ Each sidebar page, in order:
 | *Protection* | |
 | **Security** | Which apps used the camera, microphone, location or screen capture. Programs with live connections or open ports, each with a **Block** button. Everything that starts automatically, including malware hiding places (Winlogon, IFEO, AppInit, WMI). Remote-access and monitoring tools, browser extensions with broad permissions. **Firewall & protection**: Windows Firewall status per network type (with Turn on), programs blocked by DriveShift (with Allow again), hosts, proxy, RDP and Defender status. Every finding comes with a plain reason. |
 | **Privacy** | Activity traces Windows keeps (UserAssist, BAM, Timeline, jump lists, ShellBags, thumbnail cache, Recall snapshots, …), data-sharing switches and privacy profiles. Clearing always makes a backup first, so it can be restored. **Safe sharing** checks a folder for secrets and exports clean copies of photos and Office files with their metadata removed. |
-| **Settings / About** | Theme, target drive, robocopy threads, tray and autostart, low-space limit, signed update check. |
+| **Settings / About** | Theme, target drive, robocopy threads, tray and autostart, low-space limit, automatic update check. |
 
 Things that apply everywhere:
 
@@ -245,7 +245,7 @@ DriveShift/
 │  │  ├─ fsutil.py          link-safe sizes, manifests (verification), deletion, human_size
 │  │  ├─ verify.py          link health and repair suggestions
 │  │  ├─ history.py         JSONL operation log
-│  │  ├─ updates.py         signed-update check against a GitHub release
+│  │  ├─ updates.py         update check and download from this repository's GitHub releases
 │  │  ├─ autostart.py       start with Windows (HKCU Run)
 │  │  ├─ firewall.py        Windows Firewall status and DriveShift block rules (rule group "DriveShift")
 │  │  └─ winapi.py          ctypes: drives, processes, elevation, Explorer, Recycle Bin
@@ -370,12 +370,16 @@ tests, builds the exe, and checks that `DriveShift.exe --version` exits with 0.
 
 1. Bump the version in `pyproject.toml`, `src/driveshift/__init__.py` (`__version__`) and
    `scripts/version_info.txt`.
-2. Build, then sign: `scripts\sign.ps1 -Thumbprint <certificate-thumbprint>`. This needs Windows SDK SignTool and
-   a trusted code-signing certificate.
-3. Publish `DriveShift.exe` as an asset of a public GitHub release tagged with the same version.
+2. Build. Optionally sign: `scripts\sign.ps1 -Thumbprint <certificate-thumbprint>` (needs Windows SDK SignTool and
+   a trusted code-signing certificate).
+3. Publish a GitHub release tagged with the version (for example `v1.1.0`) and attach the exe with the exact
+   name `DriveShift.exe`.
 
-In **About → Check for signed update**, users enter the release repository. DriveShift stages a download only
-after checking that its signature, signer and version match the running signed build. Installation is manual.
+DriveShift checks the latest release of `indervir300/DriveShift` (`updates.REPO`) shortly after it starts and once
+a day while it runs; **Settings → Check for updates** turns this off. When the release is newer than the running
+version, a toast appears and **About → Download update** saves the exe to the `updates` folder next to the
+settings, checked against the size and SHA-256 that GitHub publishes. The running program is never replaced: the
+user starts the new file.
 
 ## Common development tasks
 

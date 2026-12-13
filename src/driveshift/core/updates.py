@@ -1,4 +1,4 @@
-"""Check a configured GitHub release and stage a publisher-verified executable."""
+"""Check DriveShift's GitHub repository for a newer release and download it on request."""
 
 from __future__ import annotations
 
@@ -6,23 +6,20 @@ import hashlib
 import json
 import os
 import re
-import sys
+from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .. import __version__
 from .appdata import data_dir
-from .sysinfo import powershell
 
-_REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}")
+REPO = "indervir300/DriveShift"     # where DriveShift releases are published
+RELEASES_PAGE = f"https://github.com/{REPO}/releases"
 _VERSION = re.compile(r"v?(\d+)\.(\d+)\.(\d+)(?:\.0)?")
 _HOSTS = {"api.github.com", "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"}
-
-
-def valid_repo(value: str) -> bool:
-    return bool(_REPO.fullmatch(value)) and value.split("/")[-1] not in (".", "..")
 
 
 def version_of(value: str) -> tuple[int, int, int]:
@@ -51,58 +48,57 @@ def _open(url: str):
     return build_opener(_GitHubRedirect()).open(Request(url, headers={"User-Agent": "DriveShift"}), timeout=15)
 
 
-_SIGNATURE = r"""
-$path = Get-Content -Raw -Encoding UTF8 $args[0] | ConvertFrom-Json
-$signature = Get-AuthenticodeSignature -LiteralPath $path
-@{ valid = ([string]$signature.Status -eq 'Valid');
-   signer = [string]$signature.SignerCertificate.Thumbprint;
-   version = [string](Get-Item -LiteralPath $path).VersionInfo.ProductVersion } | ConvertTo-Json -Compress
-"""
+@dataclass(frozen=True)
+class Release:
+    version: str            # "1.2.0"
+    newer: bool             # newer than the running build
+    page: str               # the release page on GitHub
+    notes: str = ""
+    asset_url: str = ""     # DriveShift.exe, when the release has one
+    asset_size: int = 0
+    digest: str = ""        # "sha256:…" as GitHub publishes it
 
 
-def _signature(path: str) -> dict:
-    result = powershell(_SIGNATURE, path, timeout=30)
-    return result if isinstance(result, dict) else {}
+def check(repo: str = REPO) -> Release | None:
+    """The latest published release, or None when the repository has no release yet."""
+    try:
+        with _open(f"https://api.github.com/repos/{repo}/releases/latest") as response:
+            data = json.loads(response.read(4 * 1024 * 1024))
+    except HTTPError as exc:
+        if exc.code == 404:
+            return None
+        raise OSError(f"GitHub answered {exc.code}. Try again later.") from exc
+    version = version_of(data.get("tag_name", ""))
+    asset = next((a for a in data.get("assets", []) if a.get("name") == "DriveShift.exe"), {})
+    return Release(".".join(map(str, version)), version > version_of(__version__),
+                   data.get("html_url") or RELEASES_PAGE, (data.get("body") or "").strip(),
+                   asset.get("browser_download_url", ""), int(asset.get("size") or 0), asset.get("digest") or "")
 
 
-def check_release(repo: str) -> str:
-    """Stage a verified newer release. The caller never runs or replaces executables."""
-    if not valid_repo(repo):
-        raise ValueError("Use GitHub's owner/repository format.")
-    if not getattr(sys, "frozen", False):
-        raise ValueError("Verified updates require a signed portable build of DriveShift.")
-    installed = _signature(sys.executable)
-    if not installed.get("valid") or not installed.get("signer"):
-        raise ValueError("This DriveShift build has no trusted signature to verify an update against.")
-    with _open(f"https://api.github.com/repos/{repo}/releases/latest") as response:
-        release = json.loads(response.read(4 * 1024 * 1024))
-    version = version_of(release.get("tag_name", ""))
-    if version <= version_of(__version__):
-        return "This is the latest release."
-    asset = next((a for a in release.get("assets", []) if a.get("name") == "DriveShift.exe"), None)
-    if not asset:
-        raise ValueError("The release has no DriveShift.exe asset.")
-    url = asset.get("browser_download_url", "")
+def download(release: Release, cancel=None) -> str:
+    """Save the release's DriveShift.exe next to the settings, checked against GitHub's published size and
+    SHA-256. The running program is never replaced: the user starts the new file when ready."""
+    if not release.asset_url:
+        raise ValueError("This release has no DriveShift.exe to download. Open the release page instead.")
     root = Path(data_dir()) / "updates"
     root.mkdir(exist_ok=True)
     with TemporaryDirectory(dir=root) as temp:
         candidate = Path(temp) / "DriveShift.exe"
         size = 0
         digest = hashlib.sha256()
-        with _open(url) as response, candidate.open("wb") as output:
+        with _open(release.asset_url) as response, candidate.open("wb") as output:
             while chunk := response.read(1024 * 1024):
+                if cancel and cancel():
+                    raise OSError("Download cancelled.")
                 size += len(chunk)
                 if size > 256 * 1024 * 1024:
                     raise OSError("The update is larger than the allowed download size.")
                 digest.update(chunk)
                 output.write(chunk)
-        if asset.get("size") != size or (asset.get("digest") and asset["digest"] != "sha256:" + digest.hexdigest()):
-            raise OSError("The downloaded file did not match the published asset.")
-        signature = _signature(str(candidate))
-        if not signature.get("valid") or signature.get("signer") != installed["signer"]:
-            raise OSError("The release did not have this build's trusted publisher signature.")
-        if version_of(signature.get("version", "")) != version:
-            raise OSError("The signed executable version did not match the release tag.")
-        destination = root / ("DriveShift-" + ".".join(map(str, version)) + ".exe")
+        if release.asset_size and release.asset_size != size:
+            raise OSError("The download was incomplete. Try again.")
+        if release.digest and release.digest != "sha256:" + digest.hexdigest():
+            raise OSError("The downloaded file did not match the published checksum.")
+        destination = root / f"DriveShift-{release.version}.exe"
         os.replace(candidate, destination)
-    return f"Verified update saved to {destination}"
+    return str(destination)

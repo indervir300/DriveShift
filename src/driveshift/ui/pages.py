@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import os
+import subprocess
 
-from PySide6.QtCore import QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPixmap
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout, QInputDialog,
+from PySide6.QtCore import QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QIcon, QPainter, QPixmap
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout,
                                QHBoxLayout, QHeaderView, QLineEdit, QMenu, QMessageBox, QPushButton, QScrollArea,
                                QSizePolicy, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
@@ -988,6 +989,12 @@ class SettingsPage(Page):
         self._add(SettingRow("play", "Start with Windows", "Start minimized to the notification area when you "
                              "sign in.", self.autostart))
 
+        self.auto_update = QCheckBox()
+        self.auto_update.setChecked(self.state.auto_update)
+        self.auto_update.toggled.connect(self._auto_update)
+        self._add(SettingRow("download", "Check for updates", "Look for a newer DriveShift on GitHub when the app "
+                             "starts and once a day while it runs.", self.auto_update))
+
         self._section("Permissions")
         if is_admin():
             ctl = label("Running as administrator", "secondary")
@@ -1032,6 +1039,10 @@ class SettingsPage(Page):
         s.check_timestamps = self.mtime.isChecked()
         s.extra["low_space_gb"] = self.low.value()
         s.save()
+
+    def _auto_update(self, on: bool):
+        self.state.settings.extra["auto_update"] = on
+        self.state.settings.save()
 
     def _tray(self, on: bool):
         self.state.settings.extra["tray"] = on
@@ -1090,11 +1101,21 @@ class AboutPage(Page):
                        "directory junction at the original path, so every program keeps working.", "secondary",
                        wrap=True))
         self.body.addWidget(head)
-        releases = Card((20, 16, 20, 16), 8)
-        self.update_button = button("Check for signed update", "refresh")
-        self.update_button.clicked.connect(self._check_update)
-        releases.add(hbox(label("Releases", "section"), None, self.update_button))
+        releases = Card((20, 16, 20, 16), 10)
+        self.update_check = button("Check now", "refresh", "ghost")
+        self.update_check.clicked.connect(self.state.check_updates)
+        self.update_page = button("Release notes", "external", "ghost")
+        self.update_page.clicked.connect(self._open_release_page)
+        self.update_get = button("Download update", "download", "primary")
+        self.update_get.clicked.connect(self.state.download_update)
+        self.update_show = button("Show in folder", "folder", "secondary")
+        self.update_show.clicked.connect(self._show_download)
+        self.update_cancel = button("Cancel", variant="ghost")
+        self.update_cancel.clicked.connect(lambda: self.state.cancel_tool("release-download"))
+        releases.add(hbox(label("Updates", "section"), None, self.update_page, self.update_check,
+                          self.update_cancel, self.update_show, self.update_get))
         self.update_status = label("", "secondary", wrap=True)
+        self.update_status.setTextFormat(Qt.RichText)
         releases.add(self.update_status)
         self.body.addWidget(releases)
         self.listen(state.tool_changed, self._update_state)
@@ -1113,29 +1134,47 @@ class AboutPage(Page):
         self.body.addWidget(steps)
         self.body.addStretch(1)
 
-    def _check_update(self) -> None:
-        repo, ok = QInputDialog.getText(self, "GitHub release source", "Public GitHub repository (owner/repository)",
-                                        text=self.state.settings.extra.get("update_repository", ""))
-        if not ok:
-            return
-        repo = repo.strip()
-        if not updates.valid_repo(repo):
-            QMessageBox.information(self, "GitHub release source", "Enter an owner and repository separated by a slash.")
-            return
-        self.state.settings.extra["update_repository"] = repo
-        try:
-            self.state.settings.save()
-        except OSError as exc:
-            QMessageBox.warning(self, "Could not save release source", str(exc))
-            return
-        self.state.run_tool("release", updates.check_release, repo)
+    def _open_release_page(self) -> None:
+        release = self.state.tool_results.get("release")
+        QDesktopServices.openUrl(QUrl(release.page if release else updates.RELEASES_PAGE))
+
+    def _show_download(self) -> None:
+        path = self.state.tool_results.get("release-download")
+        if path and os.path.exists(path):
+            subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
 
     def _update_state(self, key: str) -> None:
-        if key != "release":
+        if key not in ("release", "release-download"):
             return
-        busy = self.state.tool_running(key)
-        self.update_button.setEnabled(not busy)
-        message = self.state.tool_errors.get(key) or self.state.tool_results.get(key)
-        self.update_status.setText("Checking the release and verifying its signature…" if busy else message or
-                                   "Checks a GitHub release and saves a verified update for manual installation. "
-                                   "Requires a signed portable build.")
+        st = self.state
+        checking, fetching = st.tool_running("release"), st.tool_running("release-download")
+        release = st.tool_results.get("release")
+        saved = st.tool_results.get("release-download")
+        newer = bool(release and release.newer)
+        self.update_check.setEnabled(not checking and not fetching)
+        self.update_check.setText("Checking…" if checking else "Check now")
+        self.update_page.setVisible(release is not None or "release" in st.tool_errors)
+        self.update_get.setVisible(newer and bool(release.asset_url) and not fetching and not saved)
+        self.update_cancel.setVisible(fetching)
+        self.update_show.setVisible(bool(saved) and not fetching)
+        if fetching:
+            text = f"Downloading DriveShift {release.version}…"
+        elif saved:
+            text = (f"<b>DriveShift {release.version} is downloaded.</b> Close DriveShift and start the new file to "
+                    "update. It was checked against the checksum GitHub publishes.")
+        elif err := st.tool_errors.get("release-download"):
+            text = f"The download failed: {err}"
+        elif checking:
+            text = "Checking GitHub for a newer version…"
+        elif err := st.tool_errors.get("release"):
+            text = f"Could not reach GitHub: {err}"
+        elif newer:
+            text = (f"<b>DriveShift {release.version} is available.</b> You have {__version__}."
+                    + ("" if release.asset_url else " Open the release notes to download it."))
+        elif "release" in st.tool_results:
+            text = (f"You have the latest version, {__version__}." if release else
+                    f"You have version {__version__}. No release has been published on GitHub yet.")
+        else:
+            text = ("Not checked yet." if not st.auto_update else "DriveShift checks GitHub for a newer version "
+                    "when it starts.")
+        self.update_status.setText(text)

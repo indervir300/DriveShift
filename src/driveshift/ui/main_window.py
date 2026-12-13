@@ -181,6 +181,27 @@ class MainWindow(QMainWindow):
         self.update_tray()
         self.state.start_scan()
         self.state.start_leftover_scan()
+        # look for a newer release shortly after start, then once a day while DriveShift stays open
+        self._announced_update = ""
+        self.state.tool_changed.connect(self._on_update_checked)
+        self._update_watch = QTimer(self)
+        self._update_watch.timeout.connect(self._auto_update_check)
+        self._update_watch.start(24 * 60 * 60 * 1000)
+        QTimer.singleShot(6000, self._auto_update_check)
+
+    # ------------------------------------------------------------- updates
+    def _auto_update_check(self) -> None:
+        if self.state.auto_update:
+            self.state.check_updates()
+
+    def _on_update_checked(self, key: str) -> None:
+        release = self.state.tool_results.get("release") if key == "release" else None
+        if not release or not release.newer or self.state.tool_running(key) or release.version == self._announced_update:
+            return
+        self._announced_update = release.version
+        self.show_toast(f"DriveShift {release.version} is available", "ok", ("View", lambda: self.go("about")))
+        if self.tray is not None and not self.isVisible():
+            self.tray.showMessage(APP_NAME, f"DriveShift {release.version} is available. Open About to download it.")
 
     # ---------------------------------------------------------------- tray
     def update_tray(self) -> None:

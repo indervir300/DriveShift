@@ -13,7 +13,7 @@ from typing import Callable
 from PySide6.QtCore import QObject, QTimer, Qt, Signal
 from PySide6.QtWidgets import QMessageBox, QWidget
 
-from ..core import app_leftovers, jobs, links, observations, scanner, snapshots, storage_tools
+from ..core import app_leftovers, jobs, links, observations, scanner, snapshots, storage_tools, updates
 from ..core.winapi import list_drives
 from ..core.appdata import Settings
 from ..core.catalog import load_catalog
@@ -46,6 +46,7 @@ TOOL_INFO = {
     "firewall": ("Reading firewall rules", "watchdog"),
     "firewall-change": ("Changing firewall rules", "watchdog"),
     "release": ("Checking for updates", "about"),
+    "release-download": ("Downloading the update", "about"),
 }
 
 
@@ -404,6 +405,21 @@ class AppState(QObject):
 
     def tool_running(self, key: str) -> bool:
         return key in self._tool_workers
+
+    # updates: DriveShift's own GitHub repository, checked in the background
+    @property
+    def auto_update(self) -> bool:
+        return bool(self.settings.extra.get("auto_update", True))
+
+    def check_updates(self) -> None:
+        self.tool_results.pop("release-download", None)
+        self.tool_errors.pop("release-download", None)
+        self.run_tool("release", updates.check)
+
+    def download_update(self) -> None:
+        release = self.tool_results.get("release")
+        if release and release.newer:
+            self.run_tool("release-download", updates.download, release, cancellable=True)
 
     def start_leftover_scan(self) -> None:
         self.run_tool("leftovers-auto", app_leftovers.scan_leftovers, cancellable=True)
