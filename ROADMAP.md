@@ -11,7 +11,6 @@ DriveShift helps people understand what is filling their Windows drives, recover
 - Watchdog with recorded sensor activity, live network connections, startup items, browser extensions, app icons, and search.
 - Privacy trace cleanup with backups and reversible privacy switches.
 - **What filled my drive?** Overview compares two saved scans, ranks folders by bytes added, and links to Folders or Space map.
-- **Exact duplicate finder.** Choose folders to scan, review content matches, and send selected extra copies to the Recycle Bin. Existing hard links count as one file. Dependency folders and recognized project output are excluded.
 - **Folder budgets.** Set limits in Tools, check the largest contributors, and receive threshold-crossing alerts while the tray is enabled.
 - **Project-aware cleanup.** Preview exact rebuildable folders for Unreal, Unity, Node, Python, Rust, .NET, Android, and Flutter projects. Confirm each cleanup through the existing review dialog.
 - **Game storage tracking.** Compare an install with its previous saved baseline, inspect recognized mod and Steam update folders, and see launcher-specific move guidance.

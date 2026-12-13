@@ -87,12 +87,14 @@ QToolTip {{ background: {p.surface}; color: {p.text}; border: 1px solid {p.borde
 
 /* ---- sidebar ---- */
 #Sidebar {{ background: {p.sidebar}; border-right: 1px solid {p.border}; }}
+#Sidebar[collapsed="true"] {{ border-right: 1px solid {p.border}; }}
 #AppName {{ font-size: 14px; font-weight: 600; }}
 #NavSection {{ color: {p.text3}; font-size: 11px; font-weight: 600; padding: 14px 10px 4px 10px; }}
 QPushButton#Nav {{
     text-align: left; padding: 0 10px; min-height: 34px; border: none; border-radius: 6px;
     background: transparent; color: {p.text2}; font-size: 13px;
 }}
+QPushButton#Nav[sidebar_collapsed="true"] {{ text-align: center; padding: 0; }}
 QPushButton#Nav:hover {{ background: {p.hover}; color: {p.text}; }}
 QPushButton#Nav:checked {{ background: {p.active}; color: {p.text}; font-weight: 600; }}
 QPushButton#Nav:focus {{ border: 1px solid {p.accent}; padding: 0 9px; }}
@@ -209,14 +211,20 @@ QHeaderView::section {{
     padding: 0 10px; height: 34px; font-size: 11px; font-weight: 600; text-align: left;
 }}
 QTableCornerButton::section {{ background: {p.surface}; border: none; }}
-QTreeWidget#DuplicateResults {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 8px;
-                               selection-background-color: {p.active}; selection-color: {p.text}; }}
-QTreeWidget#DuplicateResults::item {{ min-height: 30px; border-bottom: 1px solid {p.border}; }}
-QTreeWidget#DuplicateResults::item:hover {{ background: {p.hover}; }}
-QTreeWidget#DuplicateResults::indicator {{ width: 14px; height: 14px; border-radius: 4px;
-                                         border: 1px solid {p.border_strong}; background: {p.surface}; }}
-QTreeWidget#DuplicateResults::indicator:checked {{ background: {p.accent}; border-color: {p.accent};
-                                                 image: url({check}); }}
+
+/* ---- drives page ---- */
+QFrame#DriveTile {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 8px; }}
+QFrame#DriveTile:hover {{ background: {p.hover}; border-color: {p.border_strong}; }}
+QFrame#DriveTile:focus {{ border-color: {p.accent}; }}
+QFrame#DriveTile[selected="true"] {{ background: {p.active}; border-color: {p.accent}; }}
+QFrame#DriveTile QLabel {{ background: transparent; }}
+QTreeWidget#SizeTree {{
+    background: {p.surface}; border: 1px solid {p.border}; border-radius: 8px; outline: none;
+    selection-background-color: {p.active}; selection-color: {p.text};
+}}
+QTreeWidget#SizeTree::item {{ height: 28px; border-bottom: 1px solid {p.border}; }}
+QTreeWidget#SizeTree::item:hover {{ background: {p.hover}; }}
+QTreeWidget#SizeTree::item:selected {{ background: {p.active}; color: {p.text}; }}
 
 /* ---- menus ---- */
 QMenu {{ background: {p.surface}; border: 1px solid {p.border_strong}; border-radius: 8px; padding: 4px; }}

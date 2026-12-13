@@ -7,7 +7,7 @@ import os
 import threading
 import time
 import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 
 from .appdata import history_path
 
@@ -79,6 +79,6 @@ def active_moves(entries: list[HistoryEntry] | None = None) -> list[HistoryEntry
             active[key] = e
         elif e.op in ("restore", "unlink") and e.status in ("ok", "partial"):
             active.pop(key, None)
-        elif e.op == "repair" and e.status == "ok" and key in active and e.target:
-            active[key].target = e.target
+        elif e.op == "repair" and e.status in ("ok", "partial") and key in active and e.target:
+            active[key] = replace(active[key], target=e.target)
     return list(active.values())

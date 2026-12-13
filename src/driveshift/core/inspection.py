@@ -12,7 +12,7 @@ from functools import cache
 from pathlib import Path
 
 from . import links, watchdog
-from .duplicates import _is_developer_output
+from .storage_tools import is_developer_output
 from .fsutil import Cancelled, folder_size, human_size
 
 
@@ -88,7 +88,7 @@ def project_footprint(path: str, *, cancel=None) -> Inspection:
     if root == root.parent or not root.is_dir():
         raise ValueError("Choose a project folder.")
     files, skipped = _inventory(root, cancel)
-    generated = cache(_is_developer_output)
+    generated = cache(is_developer_output)
 
     @cache
     def directory_kind(folder: Path) -> str:

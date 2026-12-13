@@ -46,15 +46,15 @@ CLEAN_NOTE = {
 }
 
 LAUNCHER_PROCESSES = {
-    "Steam": ["steam.exe", "steamwebhelper.exe"],
-    "Epic Games": ["EpicGamesLauncher.exe"],
-    "GOG": ["GalaxyClient.exe"],
-    "Ubisoft Connect": ["upc.exe", "UbisoftConnect.exe"],
-    "EA app": ["EADesktop.exe", "EABackgroundService.exe"],
-    "Battle.net": ["Battle.net.exe", "Agent.exe"],
-    "Riot": ["RiotClientServices.exe", "RiotClientUx.exe"],
-    "Rockstar": ["Launcher.exe", "RockstarService.exe"],
-    "Xbox": ["XboxPcApp.exe", "GamingServices.exe"],
+    "Steam": ["steam", "steamwebhelper"],
+    "Epic Games": ["EpicGamesLauncher"],
+    "GOG": ["GalaxyClient"],
+    "Ubisoft Connect": ["upc", "UbisoftConnect"],
+    "EA app": ["EADesktop", "EABackgroundService"],
+    "Battle.net": ["Battle.net", "Agent"],
+    "Riot": ["RiotClientServices", "RiotClientUx"],
+    "Rockstar": ["Launcher", "RockstarService"],
+    "Xbox": ["XboxPcApp", "GamingServices"],
 }
 
 PUBLISHERS = re.compile(r"Blizzard|Electronic Arts|Riot Games|Rockstar|Ubisoft|CD PROJEKT|Bethesda|Activision|"

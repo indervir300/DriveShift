@@ -409,6 +409,46 @@
       "description": "Installed Cursor editor extensions."
     },
     {
+      "id": "windsurf-extensions",
+      "name": "Windsurf extensions",
+      "category": "editors",
+      "paths": ["%USERPROFILE%\\.windsurf\\extensions"],
+      "processes": ["Windsurf"],
+      "risk": "low",
+      "description": "Installed Windsurf editor extensions."
+    },
+    {
+      "id": "composer-cache",
+      "name": "Composer cache",
+      "category": "javascript",
+      "paths": ["%LOCALAPPDATA%\\Composer"],
+      "processes": ["php", "composer"],
+      "risk": "low",
+      "description": "PHP packages and archives cached by Composer.",
+      "clean": {"safe": true, "note": "Same as composer clear-cache; packages download again."}
+    },
+    {
+      "id": "sccache",
+      "name": "sccache build cache",
+      "category": "native",
+      "paths": ["%LOCALAPPDATA%\\Mozilla\\sccache\\cache"],
+      "processes": ["sccache", "rustc", "cargo", "cl", "clang*"],
+      "risk": "low",
+      "description": "Shared compilation cache for Rust and C/C++ builds.",
+      "clean": {"safe": true, "note": "Rebuilt on subsequent compilations."}
+    },
+    {
+      "id": "scoop-cache",
+      "name": "Scoop download cache",
+      "category": "system",
+      "paths": ["%USERPROFILE%\\scoop\\cache"],
+      "processes": [],
+      "risk": "low",
+      "move": false,
+      "description": "Downloaded installers kept by Scoop after installing apps.",
+      "clean": {"safe": true, "note": "Same as scoop cache rm *; installed apps are unaffected."}
+    },
+    {
       "id": "playwright",
       "name": "Playwright browsers",
       "category": "browsers-testing",

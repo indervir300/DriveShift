@@ -65,8 +65,19 @@ def _clean_image(source, output, expected: str) -> None:
         icc = pixels.info.get("icc_profile")
         if icc:
             prepared = pixels if pixels.mode in ("RGB", "CMYK", "L", "LAB") else pixels.convert("RGB")
-            pixels = ImageCms.profileToProfile(prepared, ImageCms.ImageCmsProfile(io.BytesIO(icc)),
-                                               ImageCms.createProfile("sRGB"), outputMode="RGB")
+            try:
+                pixels = ImageCms.profileToProfile(prepared, ImageCms.ImageCmsProfile(io.BytesIO(icc)),
+                                                   ImageCms.createProfile("sRGB"), outputMode="RGB")
+            except ImageCms.PyCMSError:
+                if prepared.mode != "RGB":
+                    try:
+                        pixels = ImageCms.profileToProfile(prepared.convert("RGB"),
+                                                           ImageCms.ImageCmsProfile(io.BytesIO(icc)),
+                                                           ImageCms.createProfile("sRGB"), outputMode="RGB")
+                    except ImageCms.PyCMSError:
+                        pixels = pixels.convert("RGB")
+                else:
+                    pixels = pixels.convert("RGB")
         else:
             pixels = pixels.convert("RGB")
         if alpha is not None and expected != "JPEG":

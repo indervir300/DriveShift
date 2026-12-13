@@ -35,14 +35,18 @@ class CatalogEntry:
     def resolve(self) -> list[str]:
         """Expand environment variables and wildcards into existing folders."""
         found: list[str] = []
+        seen: set[str] = set()
         for pattern in self.paths:
             expanded = expand(pattern)
             if expanded is None:
                 continue
             candidates = glob.glob(expanded) if any(c in expanded for c in "*?[") else [expanded]
             for c in sorted(candidates):
-                if os.path.isdir(c) and c not in found:
-                    found.append(os.path.normpath(c))
+                normed = os.path.normpath(c)
+                key = os.path.normcase(normed)
+                if os.path.isdir(normed) and key not in seen:
+                    seen.add(key)
+                    found.append(normed)
         return found
 
 
@@ -99,17 +103,24 @@ def _parse_entry(raw: dict) -> CatalogEntry:
 
 
 def load_catalog(extra_dirs: list[str] | None = None) -> Catalog:
-    files = [resource_path("data", "catalog.json")]
+    builtin = resource_path("data", "catalog.json")
+    files = [builtin]
     for d in [user_catalog_dir()] + list(extra_dirs or []):
         if os.path.isdir(d):
             files += sorted(glob.glob(os.path.join(d, "*.json")))
     categories: dict[str, str] = {}
     entries: dict[str, CatalogEntry] = {}
     for path in files:
-        with open(path, encoding="utf-8") as fh:
-            data = json.load(fh)
-        categories.update(data.get("categories", {}))
-        for raw in data.get("entries", []):
-            entry = _parse_entry(raw)
+        try:
+            with open(path, encoding="utf-8") as fh:
+                data = json.load(fh)
+            parsed_entries = [_parse_entry(raw) for raw in data.get("entries", [])]
+        except (OSError, ValueError, KeyError, TypeError):
+            if path == builtin:
+                raise
+            continue
+        if isinstance(data.get("categories"), dict):
+            categories.update(data["categories"])
+        for entry in parsed_entries:
             entries[entry.id] = entry  # later files may override built-ins
     return Catalog(categories, list(entries.values()))

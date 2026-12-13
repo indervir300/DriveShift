@@ -3,213 +3,456 @@
 <h1 align="center">DriveShift</h1>
 
 <p align="center"><b>Keep your Windows system drive healthy.</b><br>
-Move heavy developer and tool folders to another drive and leave a junction behind, so every program keeps working.</p>
+Find what fills your disks, move heavy folders to another drive behind a junction, and see what Windows keeps out
+of sight.</p>
 
 ---
 
-Package caches, SDKs, emulator images and shader caches quietly fill up `C:`. Most tools have no "move my
-data" button, and moving folders by hand breaks things. DriveShift finds those folders, moves them to a
-bigger drive, and puts a **directory junction** at the original path. Programs still open
-`C:\Users\you\.gradle` and land on `D:\DriveShift\C\Users\you\.gradle` without noticing.
+Package caches, SDKs, emulator images and shader caches quietly fill up `C:`. Most tools have no "move my data"
+button, and moving folders by hand breaks things. DriveShift finds those folders, moves them to a bigger drive, and
+puts a **directory junction** at the original path. Programs still open `C:\Users\you\.gradle` and land on
+`D:\DriveShift\C\Users\you\.gradle` without noticing.
+
+It also shows what fills each drive, cleans the caches programs rebuild by themselves, and reports on privacy and
+background activity. All of this ships as one portable `.exe`.
 
 ![DriveShift overview](docs/screenshot-dashboard.png)
 
-| Folders | Moving a folder | Light theme |
-|---|---|---|
+| Folders                              | Moving a folder                            | Light theme                               |
+| ------------------------------------ | ------------------------------------------ | ----------------------------------------- |
 | ![Folders](docs/screenshot-scan.png) | ![Move progress](docs/screenshot-move.png) | ![Light theme](docs/screenshot-light.png) |
 
-| Space map | Games | Hidden system space |
-|---|---|---|
+| Space map                               | Games                               | Hidden system space                   |
+| --------------------------------------- | ----------------------------------- | ------------------------------------- |
 | ![Space map](docs/screenshot-space.png) | ![Games](docs/screenshot-games.png) | ![System](docs/screenshot-system.png) |
 
-| Watchdog | Privacy |
-|---|---|
+| Watchdog                                  | Privacy                                 |
+| ----------------------------------------- | --------------------------------------- |
 | ![Watchdog](docs/screenshot-watchdog.png) | ![Privacy](docs/screenshot-privacy.png) |
+
+## Contents
+
+- [Features](#features)
+- [Download and run](#download-and-run)
+- [Developer quick start](#developer-quick-start)
+- [Command line](#command-line)
+- [Architecture](#architecture)
+- [Project layout](#project-layout)
+- [How a move works](#how-a-move-works)
+- [Where DriveShift stores data](#where-driveshift-stores-data)
+- [Testing](#testing)
+- [Building the .exe](#building-the-exe)
+- [Releasing and signing](#releasing-and-signing)
+- [Common development tasks](#common-development-tasks)
+- [Troubleshooting](#troubleshooting)
+- [Limitations](#limitations)
+- [Roadmap](#roadmap), [Contributing](#contributing), [License](#license)
 
 ## Features
 
-- **Scan.** Measures every drive and finds 50+ known space hogs: Unreal Engine Zen/DDC, npm/pnpm/Yarn/Bun,
-  pip/uv/Poetry/Conda, Python installs, Hugging Face/Ollama models, Flutter Pub cache and `.dartServer`,
-  Gradle/Maven/Android SDK/AVDs, NuGet, Go, Cargo/rustup, VS Code/Cursor extensions, Playwright/Puppeteer/Cypress
-  browsers, Docker/WSL disks, NVIDIA/AMD/DirectX shader caches, Temp and more. You can also add any folder.
-- **Move and link.** robocopy copies the folder (links inside it stay links). The copy is verified file by file,
-  then a junction is created (or a symbolic link when the target is a network drive). The original is deleted
-  only after all of that succeeds. You get live progress, speed and time left, and you can cancel at any time.
-- **Rollback.** A failure or cancel before the final step puts everything back exactly as it was.
-- **Safety checks.** Before anything changes, DriveShift checks free space on the target (with a margin), that the
-  folder is not already a link, that related programs are closed (for example UnrealEditor, zenserver, java,
-  node), and that no files are open. Windows, Program Files, the user profile root and other system paths are
-  refused. Risky locations such as ProgramData, OneDrive and Store app data get a warning.
-- **Undo.** Any move can be undone: the data is copied back, verified, and the link removed.
-- **Verify and repair.** The Links page checks every relocation and repairs the usual problems: a missing link,
-  a folder a program recreated (its contents are merged back), a link pointing to the wrong place, or a dangling
-  link. It can also search any folder for broken links.
-- **History.** Every operation is logged (`%LOCALAPPDATA%\DriveShift\history.jsonl`).
-- **Optional cleaning.** Caches that programs rebuild by themselves can be emptied. This is never the default:
-  you get a clear warning and must tick a confirmation box.
-- **Elevation only when needed.** DriveShift runs as a normal user. If one operation needs admin rights (for
-  example a ProgramData folder), only that operation runs in an elevated helper after the UAC prompt, and progress
-  still shows live.
-- **Games.** Reads the libraries of Steam (all library folders), Epic Games, GOG, Ubisoft Connect, the Xbox app,
-  and games registered by EA, Battle.net, Riot, Rockstar and other publishers. For every game it finds the data
-  normal users never see: Steam shader caches and Workshop mods, Steam Cloud saves, Unreal games' `Saved` folders in
-  AppData (split into saves, settings, logs, crash reports and caches), Unity data in `LocalLow`, `Saved Games` and
-  `Documents`. Saves and settings are never offered for cleaning. Saves left by uninstalled games are listed too.
-  Games on the system drive can be moved with a link like any folder.
-- **Space map.** A full pass over a drive or folder (about 20-45 s for a typical system drive; links are never
-  followed). It shows a two-level treemap you can click into, the largest files, folders untouched for 6+ months,
-  a breakdown by file type, and how much space the scan could not read (restore points, protected system files).
-  Right-click any block to open it, move it or add it to the Folders list.
-- **Hidden system space.** Recycle Bin, hibernation file, page file, previous Windows installation, error reports,
-  memory dumps and kernel reports, Delivery Optimization cache, WinSxS component store, reserved storage, driver
-  store, extracted driver installers, search index and restore points. Each one says what it is and offers the
-  gentlest fix: the Windows setting that manages it, Windows' own tool (DISM, powercfg) run elevated, or DriveShift's
-  checked clean job. Nothing changes without a click and a confirmation.
-- **Heavy app data no catalog knows.** Folders over 500 MB in AppData, LocalLow, ProgramData and the profile's
-  dot-folders that have no catalog entry, ready to move.
-- **Growth tracking.** Each scan stores a small snapshot. The Folders list shows what grew since the scan about a
-  day earlier, and the Overview shows how free space on the system drive changed.
-- **Free-space watcher.** Optional: DriveShift stays in the notification area, warns when the system drive falls
-  below a limit you choose, and can start with Windows.
-- **Watchdog.** Shows what watches you, goes online or starts by itself, with a plain reason for every finding
-  (no "malware" verdicts, just what is unusual):
-  - every app that used the camera, microphone, location or screen capture, when and for how long, and anything
-    using one *right now* (read from Windows' own CapabilityAccessManager log);
-  - programs with live internet connections and ports open to the network, with their digital signature;
-  - everything that starts automatically: Run keys, Startup folders, scheduled tasks, services, and the hiding
-    places malware uses (Winlogon, Image File Execution Options hijacks, AppInit DLLs, WMI subscriptions).
-    Unsigned files, encoded or hidden PowerShell, scripts from Temp/Downloads and broken signatures are flagged.
-    Run-key and Startup-folder entries can be switched off the same reversible way Task Manager does it;
-  - remote-access tools (TeamViewer, AnyDesk, ...) and keyloggers / employee-monitoring software;
-  - browser extensions (Chrome, Edge, Brave, Vivaldi, Opera) that can read every site, cookies or history;
-  - hosts-file redirects, proxies, Remote Desktop, Defender status and Defender exclusions.
-- **Privacy.** The activity traces Windows keeps and most people never see: programs launched (UserAssist, stored
-  ROT13-scrambled), last-run times (BAM), Timeline, recent files, jump lists, Open/Save dialog history, Run box,
-  Explorer searches, ShellBags (every folder ever opened, USB sticks included), thumbnail cache, Office recent
-  files, notification and browser history, Recall snapshots. Clearing always keeps a backup (.reg export or moved
-  files) that can be restored. Data-sharing switches (advertising ID, typing insights, silent app installs, ...)
-  can be turned off and restored.
-- **Native-feeling UI.** Windows 11 style: sidebar navigation, a folder list with a details panel, a step-by-step progress view, toasts with Undo, Lucide line icons, dark and light themes with a matching title bar.
-- **Data-driven catalog.** Adding a program means adding a few lines of JSON. No code needed.
+Each sidebar page, in order:
+
+| Page | What it does |
+|---|---|
+| **Overview** | System drive health, the free-space trend over the last day, the biggest movable folders, and quick actions. |
+| **Folders** | 50+ known space hogs (Unreal Zen/DDC, npm/pnpm/Yarn/Bun, pip/uv/Poetry/Conda, Hugging Face/Ollama models, Gradle/Maven/Android SDK/AVDs, NuGet, Go, Cargo, VS Code/Cursor extensions, Playwright/Cypress browsers, Docker/WSL disks, GPU shader caches, Temp and more). It shows their sizes and growth and offers move, undo and clean. You can add any folder. |
+| **Games** | Steam (all libraries), Epic, GOG, Ubisoft Connect, Xbox app, EA, Battle.net, Riot, Rockstar and others. For each game: the hidden data (shader caches, Workshop mods, cloud saves, Unreal `Saved` folders, Unity `LocalLow`), plus saves left by uninstalled games. Saves and settings are never offered for cleaning. |
+| **Drives** | Drive tiles laid out like **This PC** in File Explorer (drive icon, usage bar that turns red past 90%, "free of total"). Click a drive for a **deep scan**: a size tree you can expand level by level, sorted largest first, with share-of-parent bars, file and folder counts and last-changed dates. The largest branch opens automatically. Right-click a row to open, copy, rescan, move, or add it to Folders. |
+| **Space map** | The same scan engine as Drives, drawn as a clickable treemap. It also lists the largest files, folders untouched for 6+ months, a breakdown by file type, and how much space was unreadable (restore points, protected files). Drives and Space map share their results. |
+| **System** | Hidden system space: Recycle Bin, hibernation and page files, `Windows.old`, crash dumps, Delivery Optimization, WinSxS, reserved storage, driver store, search index, restore points. Each one offers the gentlest fix: the Windows setting that manages it, Windows' own tool (DISM, powercfg), or a checked clean job. It also lists heavy AppData folders that no catalog entry knows about. |
+| **Tools** | Folder budgets (size limits with tray alerts), project cleanup (rebuildable `node_modules`, `target`, `build`, … per project), and PC health (memory, battery, drive health, recent app errors, PATH doctor, redacted report export). |
+| **Inspect** | App leftovers (files and startup entries left by uninstalled apps), project footprint (source vs dependencies vs assets vs build output), and **Safe Share** (inspects file metadata and exports clean copies as a ZIP). |
+| **Watchdog** | Which apps used the camera, microphone, location or screen capture. Programs with live connections or open ports. Everything that starts automatically, including malware hiding places (Winlogon, IFEO, AppInit, WMI). Remote-access and monitoring tools, browser extensions with broad permissions, hosts, proxy, RDP and Defender status. Every finding comes with a plain reason. |
+| **Privacy** | Activity traces Windows keeps (UserAssist, BAM, Timeline, jump lists, ShellBags, thumbnail cache, Recall snapshots, …) and data-sharing switches. Clearing always makes a backup first, so it can be restored. |
+| **Links** | Checks every relocation and repairs missing links, recreated folders (merged back), wrong targets and dangling links. It can also search any folder for broken links. |
+| **Clean up** | Empties caches that programs rebuild by themselves. This is never a default action: you get a warning and must tick a confirmation box. |
+| **History** | Every operation, with undo for moves. |
+| **Settings / About** | Theme, target drive, robocopy threads, tray and autostart, low-space limit, signed update check. |
+
+Things that apply everywhere:
+
+- **Safety first:** pre-flight checks (free space with a margin, running processes, open files, protected
+  paths) and rollback on failure or cancel. Deleting and measuring never follow links.
+- **Admin rights only when needed:** the app runs as a normal user. An operation that needs admin rights runs
+  in an elevated helper after the UAC prompt, and its progress still shows live.
+- **Native-feeling UI:** Windows 11 style, dark and light themes with a matching title bar, Lucide icons, toasts
+  with Undo, and **Ctrl+K** quick jump to any page, action or folder.
+- **Data-driven catalog:** you add a program with a few lines of JSON. No code needed.
 
 ## Download and run
 
-Grab `DriveShift.exe` from the releases page and run it. It is a single portable file and needs no Python or
-installer. Windows 10 (1709+) or 11 is required.
+Grab `DriveShift.exe` from the releases page and run it. It is a single portable file; it needs no Python and no
+installer. It requires Windows 10 (1709+) or 11.
 
-> Close the programs that use a folder before moving it. DriveShift checks this, but it can only see processes,
-> not background services you might have configured yourself.
+> Close the programs that use a folder before moving it. DriveShift checks for running processes, but it cannot
+> see background services you may have set up yourself.
 
-## Run from source
+## Developer quick start
+
+**Requirements:** Windows 10/11, Python **3.10+** (CI uses 3.12), Git, and PowerShell. DriveShift calls Win32
+APIs through `ctypes`, robocopy, the registry and DISM, so it only runs on Windows.
 
 ```powershell
-git clone <your fork url> DriveShift
+git clone <repo url> DriveShift
 cd DriveShift
 python -m venv .venv
-.\.venv\Scripts\pip install -r requirements.txt
-$env:PYTHONPATH = "src"; .\.venv\Scripts\python -m driveshift
+.\.venv\Scripts\pip install -r requirements-dev.txt     # runtime deps + pytest + PyInstaller
+
+# run the GUI from source
+$env:PYTHONPATH = "src"
+.\.venv\Scripts\python -m driveshift
+
+# or the helper script (creates .venv on first run, passes extra args to the CLI)
+.\scripts\run.ps1
+.\scripts\run.ps1 scan
 ```
 
-or simply `.\scripts\run.ps1`. Python 3.10+ is required.
+| Dependency | Why |
+|---|---|
+| `PySide6-Essentials` | Qt 6 GUI (widgets only; the full PySide6 is not needed) |
+| `Pillow` | Icon generation and image metadata for Safe Share |
+| `pytest` (dev) | Test suite |
+| `pyinstaller` (dev) | Builds the single-file `.exe` |
 
-### Command line
+You can also install the package in editable mode (`pip install -e .[dev]`). This gives you the `driveshift` (CLI)
+and `driveshift-gui` commands.
 
-The same engine is available without the GUI:
+**Tip:** point `DRIVESHIFT_HOME` at a scratch folder while developing. Your real settings, history and backups in
+`%LOCALAPPDATA%\DriveShift` then stay untouched:
 
 ```powershell
-python -m driveshift scan                                   # sizes of known folders
-python -m driveshift move "C:\Users\me\.gradle" --to D:\DriveShift --process java
-python -m driveshift restore "C:\Users\me\.gradle"          # undo
-python -m driveshift verify                                 # check all links
-python -m driveshift history
-python -m driveshift games                                  # installed games and their hidden data
-python -m driveshift analyze C:\ --top 20                  # largest folders, files, untouched folders
-python -m driveshift insights                               # hidden system space
-python -m driveshift watchdog                               # camera/mic use, online programs, autoruns, extensions
-python -m driveshift privacy                                # activity traces and data-sharing switches
-python -m driveshift doctor --json                          # redacted Windows health summary
+$env:DRIVESHIFT_HOME = "$env:TEMP\driveshift-dev"
 ```
 
-## Build the .exe
+## Command line
+
+The GUI and the CLI share the same engine (`core/`). With no sub-command, the GUI starts.
 
 ```powershell
-.\scripts\build.ps1          # creates .venv, installs dev deps, runs tests, builds dist\DriveShift.exe
+python -m driveshift                                         # GUI (same as "gui"); --tray starts minimized
+python -m driveshift scan [--json]                           # sizes of known folders
+python -m driveshift move "C:\Users\me\.gradle" --to D:\DriveShift --process java [--threads 8]
+python -m driveshift move <src> --target E:\Exact\Folder     # exact target instead of the mirrored path
+python -m driveshift restore "C:\Users\me\.gradle"           # undo a move
+python -m driveshift clean <folder> [--process x] [--yes]    # dry-run preview unless --yes
+python -m driveshift verify                                  # check all relocations
+python -m driveshift history [--limit 50]
+python -m driveshift games [--json]                          # installed games and their hidden data
+python -m driveshift analyze C:\ [--top 15] [--json]         # largest folders, files, untouched folders
+python -m driveshift insights                                # hidden system space
+python -m driveshift watchdog                                # sensors, online programs, autoruns, extensions
+python -m driveshift privacy                                 # activity traces and data-sharing switches
+python -m driveshift secrets <folder> [--json]               # likely secrets (values are never printed)
+python -m driveshift doctor [--json]                         # redacted Windows health + PATH checks
+python -m driveshift --version
 ```
 
-The build uses PyInstaller with `DriveShift.spec` (one file, windowed, no UPX, no forced admin manifest).
+`--job FILE` is a hidden option. The GUI uses it to run one operation in an elevated helper process (see
+[Elevation](#elevation)).
 
-For a signed release, run `scripts\sign.ps1 -Thumbprint <certificate-thumbprint>` with Windows SDK SignTool
-available and a trusted code-signing certificate installed. Publish `DriveShift.exe` as an asset of a public
-GitHub release tagged with the same stable version as the executable. In **About → Check for signed update**,
-enter the release repository. DriveShift stages the downloaded file only after validating the signature, signer,
-and version against the running signed build and release. Installation is manual.
+## Architecture
 
-## How a move works
+```
+  ┌──────────────────────────── ui/ (PySide6) ─────────────────────────────┐
+  │  MainWindow: sidebar + QStackedWidget of Page subclasses                │
+  │       │                                                                 │
+  │       ▼                 Qt signals                                      │
+  │  AppState  ◄─────────────────────────  workers.py (QThread)            │
+  │  shared results, settings,             ScanWorker, AnalyzeWorker,       │
+  │  actions that open dialogs             GamesWorker, FuncWorker,         │
+  │                                        JobController (jobs, elevated)   │
+  └───────────────────────────────────┬─────────────────────────────────────┘
+                                      │ plain function calls
+  ┌───────────────────────────── core/ (no Qt) ────────────────────────────┐
+  │  scanner, analyzer, games, insights, watchdog, privacy, jobs, safety, … │
+  └───────────────────────────────────┬─────────────────────────────────────┘
+                                      │
+          cli.py (argparse) ──────────┘   also the elevated "--job" helper
+```
 
-1. **Checks:** protected path rules, link detection, free space (size + 2% + 1 GB), running processes, and an
-   open-file test (renaming the folder away and back fails if anything holds a handle in it).
-2. **Copy:** `robocopy /E /COPY:DAT /DCOPY:DAT /SJ /SL /MT` to the target. By default the target mirrors the
-   original path: `D:\DriveShift\C\Users\me\AppData\Local\npm-cache`.
-3. **Freeze:** the original is renamed to `<name>.driveshift-old-xxxx`. This fails if a program started
-   using it during the copy.
-4. **Catch up:** a second `robocopy /MIR` pass picks up anything that changed during the copy.
-5. **Verify:** every file's relative path, size and timestamp is compared. Links and empty folders are checked too.
-6. **Link:** a junction is created at the original path and read back.
-7. **Clean up:** only now is the renamed original deleted. Locked leftovers are reported, never forced.
+The ground rules:
 
-Any failure in steps 2–6 renames the original back and removes the partial copy.
+1. **`core/` never imports Qt.** The GUI, the CLI, the elevated helper and the tests all use it. Core functions
+   take plain arguments and return dataclasses. Long-running ones accept `progress` and `cancel` callables
+   (`cancel()` returns `True` to stop, which raises `fsutil.Cancelled`).
+2. **The UI never touches the disk on the GUI thread.** Every scan or job runs in a worker from `ui/workers.py`,
+   and its results come back through Qt signals.
+3. **`AppState` (`ui/state.py`) is the single source of truth.** It holds the catalog, settings, scan results,
+   analyses (`analysis`, `drive_analyses`), games, watchdog and privacy reports, and generic tool results. It
+   exposes signals such as `items_changed`, `analysis_done` and `tool_changed`, and actions such as
+   `start_scan()`, `start_analysis(root)`, `move(item)`, `clean(items)` and `run_tool(key, fn, *args)`. Because
+   pages read from it, results survive a page switch and a theme switch.
+4. **Pages are disposable views.** Every page subclasses `ui.pages.Page`, which provides a title header, an
+   `actions` row, a `body` layout and an optional scroll area. A page connects to state with `self.listen(signal,
+   slot)` so `detach()` can disconnect it. Switching the theme rebuilds every page from scratch, so a page must
+   be able to redraw itself from `AppState` in its constructor.
+5. **Every disk-changing operation lives in `core/jobs.py`.** It is reversible up to the final step and rolls back
+   on failure or cancel. The UI shows it through `OperationDialog` in `ui/dialogs.py` (review → run → result).
 
-Deletion code never follows junctions or symlinks, so cleaning a cache can never reach into the folders a link
-points to.
+### Elevation
+
+DriveShift does not ask for admin rights at start (`uac_admin=False` in the spec). When a job targets an
+admin-only path (for example ProgramData), `JobController` writes the job to a file in
+`%LOCALAPPDATA%\DriveShift\jobs\` and starts `DriveShift.exe --job <file>` elevated through `winapi.run_elevated`
+(UAC prompt). The elevated helper runs the same `core/jobs.py` code and appends progress events to
+`<job>.status.jsonl`, which the GUI reads and streams into the operation dialog.
+
+### Scanning engines
+
+| Engine | Used by | Notes |
+|---|---|---|
+| `scanner.discover` + `measure` | Folders, Overview | Catalog paths only, measured in parallel (6 threads). |
+| `analyzer.analyze` | Drives, Space map, `analyze` CLI | One full pass. Keeps a folded size tree: the 48 largest children per folder, tiny items folded into "smaller items", and only files ≥ 64 MB listed by name. Also collects the top 200 files, cold folders and file-type totals. |
+| `games.*` | Games | Launcher manifests, registry and VDF files. |
+| `insights` / `analyzer.discover_hidden` | System | Known Windows locations plus unknown heavy AppData. |
 
 ## Project layout
 
 ```
-src/driveshift/
-  core/            engine, no Qt: safe to use from CLI and tests
-    catalog.py     loads data/catalog.json (+ user files in %LOCALAPPDATA%\DriveShift\catalog.d)
-    scanner.py     discovery and parallel size measurement
-    games.py       launcher libraries (Steam VDF, Epic manifests, registry) and hidden game data
-    analyzer.py    deep drive analysis: size tree, largest/untouched files, file types, hidden app data
-    insights.py    hidden system space and the safe action for each
-    snapshots.py   growth tracking between scans
-    autostart.py   optional start with Windows (HKCU Run)
-    sysinfo.py     read-only Windows queries: registry, processes, TCP table, signatures
-    watchdog.py    sensors, network, autoruns, monitoring tools, extensions, tampering
-    privacy.py     activity traces, clear-with-backup, data-sharing switches
-    safety.py      pre-flight checks and protected-path rules
-    jobs.py        move / restore / repair / clean / batch, with rollback
-    robocopy.py    robocopy runner with per-file progress
-    links.py       junction & symlink helpers
-    fsutil.py      sizes, manifests (verification), link-safe deletion
-    verify.py      link health and repair suggestions
-    history.py     JSONL operation log
-    winapi.py      ctypes: drives, processes, elevation
-  ui/              PySide6 interface: pages, dialogs, treemap, theme tokens, widgets, SVG icons, workers
-  data/            catalog.json, catalog.schema.json, icon
-tests/             round-trip tests on throw-away folders
-scripts/           build.ps1, run.ps1, make_icon.py
+DriveShift/
+├─ src/driveshift/
+│  ├─ __main__.py           python -m driveshift  → cli.main()
+│  ├─ cli.py                argparse CLI, GUI launcher, hidden --job elevated helper
+│  ├─ core/                 engine: no Qt, used by GUI, CLI, helper and tests
+│  │  ├─ appdata.py         data folder (DRIVESHIFT_HOME), Settings, bundled resource paths
+│  │  ├─ catalog.py         loads data/catalog.json + user files in catalog.d
+│  │  ├─ scanner.py         catalog discovery, link classification, parallel sizing
+│  │  ├─ analyzer.py        deep drive/folder analysis: size tree, largest/cold files, file types, hidden app data
+│  │  ├─ snapshots.py       growth tracking between scans
+│  │  ├─ games.py           launcher libraries and hidden per-game data
+│  │  ├─ insights.py        hidden system space and the safe action for each
+│  │  ├─ storage_tools.py   folder budgets, rebuildable project output
+│  │  ├─ inspection.py      project footprint breakdowns
+│  │  ├─ app_leftovers.py   uninstalled-app leftovers (registration inventory diff)
+│  │  ├─ safe_share.py      metadata inspection and clean ZIP export
+│  │  ├─ health.py          read-only Windows health and redacted report
+│  │  ├─ sysinfo.py         registry, processes, TCP table, signatures (read-only)
+│  │  ├─ watchdog.py        sensors, network, autoruns, monitoring tools, extensions, tampering
+│  │  ├─ observations.py    watchdog snapshots and change detection
+│  │  ├─ privacy.py         activity traces, clear-with-backup, data-sharing switches
+│  │  ├─ privacy_tools.py   privacy profiles and the bounded secrets scan
+│  │  ├─ safety.py          pre-flight checks and protected-path rules
+│  │  ├─ jobs.py            move / restore / repair / clean / batch, with rollback
+│  │  ├─ robocopy.py        robocopy runner with per-file progress
+│  │  ├─ links.py           junction and symlink helpers
+│  │  ├─ fsutil.py          link-safe sizes, manifests (verification), deletion, human_size
+│  │  ├─ verify.py          link health and repair suggestions
+│  │  ├─ history.py         JSONL operation log
+│  │  ├─ updates.py         signed-update check against a GitHub release
+│  │  ├─ autostart.py       start with Windows (HKCU Run)
+│  │  └─ winapi.py          ctypes: drives, processes, elevation, Explorer, Recycle Bin
+│  ├─ ui/                   PySide6 interface
+│  │  ├─ app.py             QApplication setup, run_gui()
+│  │  ├─ main_window.py     sidebar (NAV_MAIN / NAV_BOTTOM), page stack, tray, toasts, Ctrl+K palette
+│  │  ├─ state.py           AppState: shared results, signals, actions
+│  │  ├─ workers.py         QThread workers (scan, analyze, games, generic function) and JobController
+│  │  ├─ pages.py           Page base class + Overview, Folders, Links, Clean up, History, Settings, About
+│  │  ├─ pages2.py          Games, Space map, System
+│  │  ├─ pages3.py          Watchdog, Privacy
+│  │  ├─ drives_page.py     Drives: drive tiles + deep-scan size tree
+│  │  ├─ tools_page.py      Tools: budgets, project cleanup, PC health
+│  │  ├─ inspection_page.py Inspect: leftovers, project footprint, Safe Share
+│  │  ├─ dialogs.py         OperationDialog (review → run → result), clean confirmation
+│  │  ├─ treemap.py         squarified treemap widget
+│  │  ├─ widgets.py         Card, StorageBar, Segmented, ElidedLabel, Callout, EmptyState, Toast, helpers
+│  │  ├─ theme.py           design tokens (Palette) and the global stylesheet
+│  │  ├─ icons.py           inline Lucide SVG icons, IconLabel
+│  │  ├─ icon.py            app icon and logo
+│  │  ├─ file_icon.py       cached Windows file icons
+│  │  ├─ game_artwork.py    local game artwork and fallback tiles
+│  │  └─ winstyle.py        dark/light title bar via DWM
+│  └─ data/                 catalog.json, catalog.schema.json, driveshift.ico
+├─ tests/                   pytest suite (throw-away folders only)
+├─ scripts/
+│  ├─ build.ps1             venv + deps + tests + PyInstaller build
+│  ├─ run.ps1               run from source
+│  ├─ sign.ps1              Authenticode-sign the exe
+│  ├─ entry.py              PyInstaller entry script
+│  ├─ make_icon.py          generates data/driveshift.ico
+│  └─ version_info.txt      Windows version resource for the exe
+├─ docs/                    logo and screenshots used by this README
+├─ .github/workflows/       windows-ci.yml: tests + build on every push/PR
+├─ DriveShift.spec          PyInstaller spec (one file, windowed, no UPX, no admin manifest)
+├─ pyproject.toml           package metadata, entry points, pytest/ruff config
+├─ requirements*.txt        runtime / dev dependencies
+├─ AGENTS.md                instructions for AI coding agents working in this repo
+├─ CONTRIBUTING.md          catalog format and code rules
+└─ ROADMAP.md               planned features
 ```
 
-## Roadmap
+## How a move works
 
-Planned features, from duplicate finding to live camera/mic alerts and a secrets scanner, are listed in
-[ROADMAP.md](ROADMAP.md).
+1. **Checks:** protected-path rules, link detection, free space (size + 2% + 1 GB), running processes, and an
+   open-file test (renaming the folder away and back fails if anything holds a handle in it).
+2. **Copy:** `robocopy /E /COPY:DAT /DCOPY:DAT /SJ /SL /MT` to the target. By default the target mirrors the
+   original path, for example `D:\DriveShift\C\Users\me\AppData\Local\npm-cache`.
+3. **Freeze:** the original is renamed to `<name>.driveshift-old-xxxx`. This fails if a program started using it
+   during the copy.
+4. **Catch up:** a second `robocopy /MIR` pass picks up anything that changed during the copy.
+5. **Verify:** every file's relative path, size and timestamp is compared. Links and empty folders are checked too.
+6. **Link:** a junction (or a symbolic link for network targets) is created at the original path and read back.
+7. **Clean up:** only now is the renamed original deleted. Locked leftovers are reported, never forced.
 
-## Contributing
+Any failure in steps 2–6 renames the original back and removes the partial copy. Undo copies the data back,
+verifies it, and removes the link.
 
-New catalog entries are the easiest and most useful contribution. See [CONTRIBUTING.md](CONTRIBUTING.md).
+## Where DriveShift stores data
+
+Everything lives in `%LOCALAPPDATA%\DriveShift`, or in `%DRIVESHIFT_HOME%` when that variable is set:
+
+| File / folder | Contents |
+|---|---|
+| `settings.json` | Theme, target root, threads, and `extra` (tray, budgets, custom folders, sidebar state, …) |
+| `history.jsonl` | One JSON line per operation; the source of undo and Links verification |
+| `snapshots.jsonl` | Folder sizes and free space per scan (at most hourly; the last 120 are kept) |
+| `game-snapshots.jsonl` | Game size history |
+| `watchdog-snapshots.json` | Watchdog baseline for change alerts |
+| `app-inventory.json` | Installed-app baseline for leftover detection |
+| `catalog.d\*.json` | Your own catalog entries, merged with the built-in one (same `id` overrides) |
+| `jobs\` | Job and status files exchanged with the elevated helper |
+| Privacy backup folder | `.reg` exports and moved files from privacy clears, used for restore |
+
+Drive scan results (Drives and Space map) are kept only in memory for the current session.
+
+## Testing
+
+```powershell
+.\.venv\Scripts\python -m pytest -q                               # tests/conftest.py adds src/ to sys.path
+.\.venv\Scripts\python -m pytest tests\test_core.py -k junction -q   # a subset
+```
+
+| File | Covers |
+|---|---|
+| `test_core.py` | Safety rules, links, move/restore/clean round trips, fsutil |
+| `test_catalog.py` | Catalog loading, schema, path expansion |
+| `test_analysis.py` | Analyzer tree, folding, cold folders, file types |
+| `test_inspection.py` | Project footprint, leftovers, Safe Share |
+| `test_watchdog_privacy.py` | Watchdog and privacy parsers |
+| `test_fixes_and_features.py`, `test_roadmap_features.py` | Regression tests for later features |
+
+Rules: tests use **throw-away folders only** (pytest's `tmp_path`, or `<second drive>\DriveShiftTest` for
+cross-drive moves). Never point a test at real user data. GUI code can be smoke-tested headless with
+`$env:QT_QPA_PLATFORM = "offscreen"`, which is what CI does.
+
+## Building the .exe
+
+```powershell
+.\scripts\build.ps1               # creates .venv, installs dev deps, runs tests, builds
+.\scripts\build.ps1 -SkipTests
+
+# when dependencies are already installed:
+python -m PyInstaller --noconfirm --clean DriveShift.spec
+```
+
+The output is `dist\DriveShift.exe`: one windowed file, no UPX, and no forced admin manifest. `DriveShift.spec`
+bundles `src/driveshift/data` and uses `scripts/version_info.txt` for the file properties. If `driveshift.ico`
+is missing, `build.ps1` generates it first.
+
+**Close any running DriveShift.exe before building, including the tray icon.** Windows cannot overwrite a running
+exe, so PyInstaller fails with `PermissionError: [WinError 5] Access is denied`.
+
+CI (`.github/workflows/windows-ci.yml`) runs on every push and PR on `windows-latest` with Python 3.12. It runs the
+tests, builds the exe, and checks that `DriveShift.exe --version` exits with 0.
+
+## Releasing and signing
+
+1. Bump the version in `pyproject.toml`, `src/driveshift/__init__.py` (`__version__`) and
+   `scripts/version_info.txt`.
+2. Build, then sign: `scripts\sign.ps1 -Thumbprint <certificate-thumbprint>`. This needs Windows SDK SignTool and
+   a trusted code-signing certificate.
+3. Publish `DriveShift.exe` as an asset of a public GitHub release tagged with the same version.
+
+In **About → Check for signed update**, users enter the release repository. DriveShift stages a download only
+after checking that its signature, signer and version match the running signed build. Installation is manual.
+
+## Common development tasks
+
+### Add a program to the catalog
+
+You only edit JSON: add an entry to `src/driveshift/data/catalog.json`. See [CONTRIBUTING.md](CONTRIBUTING.md) for
+the fields. To try an entry without editing the built-in file, drop it into
+`%LOCALAPPDATA%\DriveShift\catalog.d\`.
+
+### Add a sidebar page
+
+1. Create `src/driveshift/ui/my_page.py` with a `Page` subclass:
+
+   ```python
+   from .pages import Page
+   from .widgets import Card, button, label
+
+   class MyPage(Page):
+       def __init__(self, state):
+           super().__init__(state, "My page", "One-line description.", scroll=True)
+           run = button("Run", "play", "primary")
+           run.clicked.connect(lambda: state.run_tool("my-tool", my_core_function))
+           self.actions.addWidget(run)
+           self.card = Card()
+           self.body.addWidget(self.card)
+           self.listen(state.tool_changed, self._changed)   # use listen(), not .connect()
+           self._render()                                   # must redraw from AppState (theme rebuild)
+
+       def on_show(self):            # called every time the page becomes visible
+           pass
+
+       def _changed(self, key):
+           if key == "my-tool":
+               self._render()
+
+       def _render(self):
+           result = self.state.tool_results.get("my-tool")
+           ...
+   ```
+
+2. Put the work itself in `core/` as a plain function with no Qt, and add a test for it.
+3. Register the page in `NAV_MAIN` (or `NAV_BOTTOM`) in `ui/main_window.py`:
+   `("my", "My page", "<icon name>", MyPage)`. Icon names are the keys of `ICONS` in `ui/icons.py`; add a Lucide
+   SVG there if you need a new one. The page then also appears in the Ctrl+K palette.
+4. If the page needs custom styling, add it to `theme.stylesheet()` using the palette tokens (`p.surface`,
+   `p.accent`, …). Do not hard-code colours, so dark and light themes both work.
+
+`run_tool` is enough for a one-shot background function. For long scans with progress, add a dedicated worker
+and signals to `AppState`, as `start_analysis` does.
+
+### Add a safety rule
+
+Add it to `core/safety.py`, with a test in `tests/test_core.py`.
+
+### Add a CLI command
+
+Add a sub-parser in `cli.main()` and a `_cmd_<name>(args) -> int` function next to the others. Keep the logic in
+`core/`.
+
+## Troubleshooting
+
+| Symptom | Cause / fix |
+|---|---|
+| `PermissionError ... dist\DriveShift.exe` during the build | DriveShift is still running (check the tray icon). Quit it and rebuild. |
+| `ModuleNotFoundError: driveshift` | Set `$env:PYTHONPATH = "src"`, use `scripts\run.ps1`, or `pip install -e .` |
+| A move says files are open | Close the programs named in the dialog. Some background services also hold handles. |
+| Scan shows less than "used" on a drive | Restore points, the page file and protected system files cannot be read as a normal user; the gap is shown as "not readable". |
+| Watchdog fields are empty | Some sources (BAM last-run times, WMI subscriptions) are readable only as administrator. |
+| Symlink to a network drive fails | Symbolic links need admin rights or Windows Developer Mode. |
 
 ## Limitations
 
 - Junctions need an NTFS (or ReFS) source volume and a local target drive. Network targets use symbolic links,
   which need admin rights or Developer Mode.
-- Some programs resolve the link and remember the new path. That is harmless, but undoing the move then needs that
-  program's own settings changed back.
-- Docker Desktop and WSL have their own built-in "move" features, which are preferred. The catalog says so.
+- Some programs resolve the link and remember the new path. That is harmless, but undoing the move then also
+  needs that program's own settings changed back.
+- Docker Desktop and WSL have their own built-in move features, which are preferred. The catalog says so.
 - Watchdog is a second opinion, not an antivirus: it reads what Windows records and points at what is unusual.
-  Some sources (last-run times, WMI subscriptions) are only readable as administrator.
 - If the target drive is missing (for example an unplugged USB disk), programs see an error until it is back.
+
+## Roadmap
+
+Planned features, from live camera/mic alerts to a secrets scanner, are listed in [ROADMAP.md](ROADMAP.md).
+
+## Contributing
+
+New catalog entries are the easiest and most useful contribution. Code changes must follow the rules in
+[CONTRIBUTING.md](CONTRIBUTING.md): no Qt in `core/`, reversible jobs, link-safe file walking, and tests on
+throw-away folders only. Agents working in this repo should also read [AGENTS.md](AGENTS.md).
 
 ## License
 

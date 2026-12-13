@@ -4,17 +4,19 @@ from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QMenu, QSystemTrayIcon, QFrame, QHBoxLayout, QLabel, QMainWindow, QProgressBar,
-                               QPushButton, QStackedWidget, QVBoxLayout, QWidget)
+from PySide6.QtCore import QEasingCurve, QEvent, QSize, Qt, QTimer, QVariantAnimation
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
+                               QListWidget, QListWidgetItem, QMainWindow, QMenu, QProgressBar, QPushButton,
+                               QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget)
 
 from .. import APP_NAME, __version__
 from ..core import history
 from ..core.fsutil import human_size
 from ..core.winapi import free_space, is_admin, system_drive
 from . import theme
-from .duplicates_page import DuplicatesPage
 from .icon import app_icon, logo_pixmap
+from .drives_page import DrivesPage
 from .inspection_page import InspectionPage
 from .icons import IconLabel, icon
 from .pages import AboutPage, CleanPage, DashboardPage, HistoryPage, LinksPage, ScanPage, SettingsPage
@@ -29,8 +31,8 @@ NAV_MAIN = [
     ("dashboard", "Overview", "dashboard", DashboardPage),
     ("scan", "Folders", "folder", ScanPage),
     ("games", "Games", "cat-game-dev", GamesPage),
+    ("drives", "Drives", "drive", DrivesPage),
     ("space", "Space map", "pie-chart", SpacePage),
-    ("duplicates", "Duplicates", "copy", DuplicatesPage),
     ("system", "System", "monitor", SystemPage),
     ("tools", "Tools", "wrench", ToolsPage),
     ("inspect", "Inspect", "search", InspectionPage),
@@ -44,6 +46,103 @@ NAV_BOTTOM = [
     ("settings", "Settings", "settings", SettingsPage),
     ("about", "About", "info", AboutPage),
 ]
+
+
+class CommandPalette(QDialog):
+    """Quick jump dialog (Ctrl+K) for pages, actions, and discovered folders."""
+
+    def __init__(self, window: "MainWindow"):
+        super().__init__(window)
+        self.setWindowTitle("Quick jump")
+        self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
+        self.setModal(True)
+        self.resize(520, 380)
+        self._entries: list[tuple[str, str, str, object]] = []
+
+        p = theme.current()
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        frame = QFrame()
+        frame.setObjectName("Card")
+        frame.setStyleSheet(f"QFrame#Card {{ background: {p.surface}; border: 1px solid {p.border_strong}; border-radius: 10px; }}")
+        lay = QVBoxLayout(frame)
+        lay.setContentsMargins(12, 12, 12, 12)
+        lay.setSpacing(8)
+
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Jump to page, action, or folder…")
+        self.search.setAccessibleName("Command palette search")
+        self.search.textChanged.connect(self._filter)
+        self.search.installEventFilter(self)
+        lay.addWidget(self.search)
+
+        self.results = QListWidget()
+        self.results.setAccessibleName("Matching commands")
+        self.results.itemActivated.connect(self._run_selected)
+        lay.addWidget(self.results, 1)
+
+        hint = label("Enter to run  ·  Up/Down to move  ·  Esc to close", "caption")
+        lay.addWidget(hint)
+        outer.addWidget(frame)
+
+        # Populate entries: pages, actions, and discovered folders.
+        for key, text, _ic, _cls in NAV_MAIN + NAV_BOTTOM:
+            self._entries.append((f"Page · {text}", key, text.lower(), lambda k=key: window.go(k)))
+        self._entries.extend([
+            ("Action · Rescan folders", "refresh scan", "rescan folders refresh", window.state.start_scan),
+            ("Action · Toggle dark / light theme", "theme appearance", "toggle dark light theme", window._toggle_theme),
+            ("Action · Toggle sidebar", "sidebar layout", "toggle sidebar collapse expand", window.toggle_sidebar),
+            ("Action · Check links", "verify repair", "verify links repair", lambda: window.go("links")),
+            ("Action · Run Windows health check", "doctor path", "health check doctor path",
+             lambda: (window.go("tools"), window.state.tools_requested.emit("health"))),
+        ])
+        for item in window.state.sorted_items():
+            subtitle = f"{human_size(item.size)} · {item.path}"
+            hay = f"{item.name} {item.path} {item.category}".lower()
+            self._entries.append((f"Folder · {item.name}", subtitle, hay,
+                                  lambda p=item.path: (window.go("scan"), window.state.folder_requested.emit(p))))
+
+        self._filter("")
+        self.search.setFocus()
+
+    def eventFilter(self, obj, event) -> bool:
+        if obj is self.search and event.type() == QEvent.KeyPress:
+            key = event.key()
+            if key in (Qt.Key_Down, Qt.Key_Up):
+                count = self.results.count()
+                if count:
+                    row = self.results.currentRow()
+                    row = (row + (1 if key == Qt.Key_Down else -1)) % count
+                    self.results.setCurrentRow(row)
+                return True
+            if key in (Qt.Key_Return, Qt.Key_Enter):
+                self._run_selected()
+                return True
+            if key == Qt.Key_Escape:
+                self.reject()
+                return True
+        return super().eventFilter(obj, event)
+
+    def _filter(self, text: str) -> None:
+        terms = [t for t in text.strip().lower().split() if t]
+        self.results.clear()
+        for title, detail, hay, callback in self._entries:
+            if all(t in title.lower() or t in hay for t in terms):
+                label_text = f"{title}   ({detail})" if detail and not title.startswith("Page") and not title.startswith("Action") else title
+                row = QListWidgetItem(label_text)
+                row.setData(Qt.UserRole, callback)
+                self.results.addItem(row)
+        if self.results.count():
+            self.results.setCurrentRow(0)
+
+    def _run_selected(self, item: QListWidgetItem | None = None) -> None:
+        item = item or self.results.currentItem()
+        if item is None:
+            return
+        callback = item.data(Qt.UserRole)
+        self.accept()
+        if callable(callback):
+            callback()
 
 
 class MainWindow(QMainWindow):
@@ -73,6 +172,8 @@ class MainWindow(QMainWindow):
         self._leftover_watch.timeout.connect(self.state.start_leftover_scan)
         self._leftover_watch.start(10 * 60 * 1000)
         self.state.tray_changed.connect(self.update_tray)
+        self._palette_shortcut = QShortcut(QKeySequence("Ctrl+K"), self)
+        self._palette_shortcut.activated.connect(self.open_command_palette)
         self.update_tray()
         self.state.start_scan()
         self.state.start_leftover_scan()
@@ -146,6 +247,8 @@ class MainWindow(QMainWindow):
         b = QPushButton(f"  {text}")
         b.setObjectName("Nav")
         b.setAccessibleName(text)
+        b.setToolTip(text)
+        b.setProperty("nav_label", text)
         b.setCheckable(True)
         b.setCursor(Qt.PointingHandCursor)
         b.setIconSize(QSize(16, 16))
@@ -163,24 +266,34 @@ class MainWindow(QMainWindow):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
 
-        side = QFrame()
-        side.setObjectName("Sidebar")
-        side.setFixedWidth(224)
-        sl = QVBoxLayout(side)
+        self.sidebar = QFrame()
+        self.sidebar.setObjectName("Sidebar")
+        self.sidebar.setMinimumWidth(64)
+        self.sidebar.setMaximumWidth(224)
+        self.sidebar_collapsed = bool(self.state.settings.extra.get("sidebar_collapsed", False))
+        self.sidebar.setFixedWidth(64 if self.sidebar_collapsed else 224)
+        sl = QVBoxLayout(self.sidebar)
         sl.setContentsMargins(10, 14, 10, 0)
         sl.setSpacing(2)
         brand = QHBoxLayout()
+        self.brand_layout = brand
         brand.setContentsMargins(8, 2, 0, 14)
         brand.setSpacing(10)
-        logo = QLabel()
+        self.brand_logo = QLabel()
         pm = logo_pixmap(48)
         pm.setDevicePixelRatio(2)
-        logo.setPixmap(pm)
-        brand.addWidget(logo)
-        name = QLabel(APP_NAME)
-        name.setObjectName("AppName")
-        brand.addWidget(name)
+        self.brand_logo.setPixmap(pm)
+        brand.addWidget(self.brand_logo)
+        self.brand_name = QLabel(APP_NAME)
+        self.brand_name.setObjectName("AppName")
+        brand.addWidget(self.brand_name)
         brand.addStretch(1)
+        self.sidebar_toggle = button("", "chevron-right" if self.sidebar_collapsed else "chevron-left",
+                                      "ghost", icon_only=True,
+                                      tooltip="Expand sidebar" if self.sidebar_collapsed else "Collapse sidebar")
+        self.sidebar_toggle.setAccessibleName("Expand sidebar" if self.sidebar_collapsed else "Collapse sidebar")
+        self.sidebar_toggle.clicked.connect(self.toggle_sidebar)
+        brand.addWidget(self.sidebar_toggle)
         sl.addLayout(brand)
 
         self.nav_group = QButtonGroup(self)
@@ -199,17 +312,23 @@ class MainWindow(QMainWindow):
         fl.setContentsMargins(8, 10, 0, 10)
         fl.setSpacing(8)
         admin = is_admin()
-        fl.addWidget(IconLabel("shield-check" if admin else "shield", p.warning if admin else p.text3, 14))
-        who = label("Administrator" if admin else "Standard user", "caption")
-        who.setToolTip("DriveShift asks for administrator rights only for the operations that need them.")
-        fl.addWidget(who)
+        self.sidebar_admin = IconLabel("shield-check" if admin else "shield", p.warning if admin else p.text3, 14)
+        fl.addWidget(self.sidebar_admin)
+        self.sidebar_who = label("Administrator" if admin else "Standard user", "caption")
+        self.sidebar_who.setToolTip("DriveShift asks for administrator rights only for the operations that need them.")
+        fl.addWidget(self.sidebar_who)
         fl.addStretch(1)
+        self.palette_btn = button("", "search", "ghost", icon_only=True,
+                                  tooltip="Quick jump (Ctrl+K)")
+        self.palette_btn.setAccessibleName("Quick jump")
+        self.palette_btn.clicked.connect(self.open_command_palette)
+        fl.addWidget(self.palette_btn)
         self.theme_btn = button("", "sun" if p.name == "dark" else "moon", "ghost", icon_only=True,
                                 tooltip="Switch to light theme" if p.name == "dark" else "Switch to dark theme")
         self.theme_btn.clicked.connect(self._toggle_theme)
         fl.addWidget(self.theme_btn)
         sl.addWidget(footer)
-        lay.addWidget(side)
+        lay.addWidget(self.sidebar)
 
         content = QWidget()
         content.setObjectName("Content")
@@ -231,8 +350,83 @@ class MainWindow(QMainWindow):
         cl.addWidget(self.stack, 1)
         lay.addWidget(content, 1)
         self.setCentralWidget(central)
+        self._apply_sidebar_state(animate=False)
         self._scan_state()
         self.go(self.current)
+
+    def open_command_palette(self) -> None:
+        dlg = CommandPalette(self)
+        geom = self.frameGeometry()
+        dlg.move(geom.center().x() - dlg.width() // 2, geom.top() + 90)
+        dlg.exec()
+
+    def toggle_sidebar(self) -> None:
+        self.sidebar_collapsed = not self.sidebar_collapsed
+        self.state.settings.extra["sidebar_collapsed"] = self.sidebar_collapsed
+        self.state.settings.save()
+        self._apply_sidebar_state(animate=True)
+
+    def _apply_sidebar_state(self, animate: bool) -> None:
+        if not hasattr(self, "sidebar"):
+            return
+        target = 64 if self.sidebar_collapsed else 224
+        start = self.sidebar.width()
+
+        if animate:
+            for nav in getattr(self, "nav_buttons", {}).values():
+                text = nav.property("nav_label")
+                nav.setText("" if self.sidebar_collapsed else f"  {text}")
+                nav.setToolTip(text)
+            self.brand_name.setVisible(not self.sidebar_collapsed)
+            self.brand_logo.setVisible(not self.sidebar_collapsed)
+            self.sidebar_who.setVisible(not self.sidebar_collapsed)
+            self.sidebar_admin.setVisible(not self.sidebar_collapsed)
+        else:
+            for nav in getattr(self, "nav_buttons", {}).values():
+                text = nav.property("nav_label")
+                nav.setText("" if self.sidebar_collapsed else f"  {text}")
+                nav.setToolTip(text)
+            self.brand_name.setVisible(not self.sidebar_collapsed)
+            self.brand_logo.setVisible(not self.sidebar_collapsed)
+            self.sidebar_who.setVisible(not self.sidebar_collapsed)
+            self.sidebar_admin.setVisible(not self.sidebar_collapsed)
+
+        if self.sidebar_collapsed:
+            self.brand_layout.setContentsMargins(18, 2, 18, 14)
+        else:
+            self.brand_layout.setContentsMargins(8, 2, 0, 14)
+
+        self.sidebar_toggle.setIcon(icon("chevron-right" if self.sidebar_collapsed else "chevron-left",
+                                         theme.current().text2))
+        tooltip = "Expand sidebar" if self.sidebar_collapsed else "Collapse sidebar"
+        self.sidebar_toggle.setToolTip(tooltip)
+        self.sidebar_toggle.setAccessibleName(tooltip)
+        self.sidebar.setProperty("collapsed", self.sidebar_collapsed)
+        for nav in getattr(self, "nav_buttons", {}).values():
+            nav.setProperty("sidebar_collapsed", self.sidebar_collapsed)
+            nav.style().unpolish(nav)
+            nav.style().polish(nav)
+        self.sidebar.style().unpolish(self.sidebar)
+        self.sidebar.style().polish(self.sidebar)
+
+        if hasattr(self, "_sidebar_anim") and self._sidebar_anim.state() == QVariantAnimation.Running:
+            self._sidebar_anim.stop()
+        self._sidebar_anim = QVariantAnimation(self)
+        self._sidebar_anim.setStartValue(start)
+        self._sidebar_anim.setEndValue(target)
+        self._sidebar_anim.setDuration(220 if animate else 0)
+        self._sidebar_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._sidebar_anim.valueChanged.connect(self._set_sidebar_width)
+        self._sidebar_anim.finished.connect(lambda: self._set_sidebar_width(target))
+        if animate:
+            self._sidebar_anim.start()
+        else:
+            self.sidebar.setFixedWidth(target)
+
+    def _set_sidebar_width(self, value: int) -> None:
+        width = int(value)
+        self.sidebar.setMinimumWidth(width)
+        self.sidebar.setMaximumWidth(width)
 
     def go(self, key: str) -> None:
         if key not in self.pages:

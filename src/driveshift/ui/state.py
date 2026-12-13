@@ -12,14 +12,14 @@ from functools import partial
 from PySide6.QtCore import QObject, QTimer, Qt, Signal
 from PySide6.QtWidgets import QMessageBox, QWidget
 
-from ..core import app_leftovers, duplicates, jobs, links, observations, scanner, snapshots, storage_tools
+from ..core import app_leftovers, jobs, links, observations, scanner, snapshots, storage_tools
 from ..core.winapi import list_drives
 from ..core.appdata import Settings
 from ..core.catalog import load_catalog
 from ..core.fsutil import human_size
 from ..core.scanner import ScanItem
 from .dialogs import CleanConfirmDialog, OperationDialog
-from .workers import AnalyzeWorker, DuplicateScanWorker, FuncWorker, GamesWorker, ScanWorker, move_file_to_bin
+from .workers import AnalyzeWorker, FuncWorker, GamesWorker, ScanWorker
 
 
 @dataclass
@@ -50,8 +50,6 @@ class AppState(QObject):
     analysis_progress = Signal("qint64", "qint64", str)
     analysis_done = Signal(object)
     analysis_failed = Signal(str)
-    duplicates_changed = Signal()
-    duplicates_progress = Signal(str)
     watchdog_step = Signal(str)
     watchdog_done = Signal(object)
     watchdog_failed = Signal(str)
@@ -77,11 +75,7 @@ class AppState(QObject):
         self.games = None
         self.analysis = None
         self.analysis_scan: AnalysisScan | None = None
-        self.duplicate_roots: list[str] = []
-        self.duplicate_report: duplicates.DuplicateReport | None = None
-        self.duplicate_phase = ""
-        self.duplicate_status = ""
-        self.duplicate_failures: tuple[tuple[str, str], ...] = ()
+        self.drive_analyses: dict = {}            # normcase(root) -> (Analysis, finished at epoch)
         self.insights = None
         self.hidden = None
         self.watchdog = None
@@ -251,6 +245,7 @@ class AppState(QObject):
     def _analysis_ready(self, a) -> None:
         self.analysis_scan = None
         self.analysis = a
+        self.drive_analyses[os.path.normcase(a.root.path)] = (a, time.time())
         self.analysis_done.emit(a)
 
     def _analysis_failed(self, message: str) -> None:
@@ -265,79 +260,6 @@ class AppState(QObject):
     @property
     def analysis_running(self) -> bool:
         return self.analysis_scan is not None
-
-    def start_duplicates(self) -> None:
-        if self.duplicate_phase or not self.duplicate_roots:
-            return
-        self.duplicate_phase = "scan"
-        self.duplicate_report = None
-        self.duplicate_failures = ()
-        self.duplicate_status = "Reading folders…"
-        worker = self._duplicate_scan = DuplicateScanWorker(tuple(self.duplicate_roots), self)
-        worker.progress.connect(self._duplicate_progress)
-        worker.result.connect(self._duplicate_ready)
-        worker.failed.connect(self._duplicate_failed)
-        worker.finished.connect(worker.deleteLater)
-        worker.start()
-        self.duplicates_changed.emit()
-
-    def _duplicate_progress(self, phase: str, count: int) -> None:
-        if self.duplicate_phase == "scan":
-            self.duplicate_status = f"{phase} · {count:,} files"
-            self.duplicates_progress.emit(self.duplicate_status)
-
-    def cancel_duplicates(self) -> None:
-        if self.duplicate_phase == "scan":
-            self.duplicate_phase = "cancelling"
-            self.duplicate_status = "Cancelling scan…"
-            self._duplicate_scan.stop()
-            self.duplicates_changed.emit()
-
-    def _duplicate_ready(self, report: duplicates.DuplicateReport) -> None:
-        if self.duplicate_phase == "cancelling":
-            self._duplicate_failed("")
-            return
-        self.duplicate_report = report
-        self.duplicate_phase = self.duplicate_status = ""
-        self.duplicates_changed.emit()
-
-    def _duplicate_failed(self, message: str) -> None:
-        self.duplicate_status = ("Scan cancelled." if self.duplicate_phase == "cancelling" else
-                                 f"Could not finish: {message}")
-        self.duplicate_phase = ""
-        self.duplicates_changed.emit()
-
-    def recycle_duplicates(self, selected: frozenset[str]) -> None:
-        if self.duplicate_phase or not self.duplicate_report or not selected:
-            return
-        self.duplicate_phase = "recycle"
-        self.duplicate_status = "Rechecking selected copies before sending them to the Recycle Bin…"
-        self.duplicate_failures = ()
-        worker = self._duplicate_recycle = FuncWorker(duplicates.recycle_copies, self.duplicate_report.groups,
-                                                       selected, move_file_to_bin, parent=self)
-        worker.result.connect(self._duplicates_recycled)
-        worker.failed.connect(self._duplicate_failed)
-        worker.finished.connect(worker.deleteLater)
-        worker.start()
-        self.duplicates_changed.emit()
-
-    def _duplicates_recycled(self, result: duplicates.RecycleResult) -> None:
-        report = self.duplicate_report
-        assert report is not None
-        removed = {copy.path for copy in result.moved}
-        remaining_groups = []
-        for group in report.groups:
-            remaining = tuple(copy for copy in group.copies if copy.path not in removed)
-            if len(remaining) > 1:
-                remaining_groups.append(duplicates.DuplicateGroup(group.digest, remaining))
-        self.duplicate_report = duplicates.DuplicateReport(report.files - len(removed), report.skipped,
-                                                            tuple(remaining_groups))
-        self.duplicate_failures = result.failures
-        self.duplicate_phase = ""
-        self.duplicate_status = f"Sent {len(removed):,} to the Recycle Bin."
-        if result.failures:
-            self.duplicate_status += f" {len(result.failures):,} could not be moved."
-        self.duplicates_changed.emit()
 
     def start_watchdog(self) -> None:
         from ..core import sysinfo, watchdog
@@ -383,6 +305,7 @@ class AppState(QObject):
             return
         self._pv_w = FuncWorker(lambda: (privacy.traces(), privacy.settings(), privacy.backups()), parent=self)
         self._pv_w.result.connect(self._privacy_ready)
+        self._pv_w.failed.connect(lambda _m: self._privacy_ready(([], [], [])))
         self._pv_w.start()
 
     def _privacy_ready(self, res) -> None:
@@ -466,29 +389,33 @@ class AppState(QObject):
 
     def check_budgets(self) -> bool:
         return bool(self.folder_budgets) and self.run_tool("budgets", storage_tools.read_budgets,
-                                                           dict(self.folder_budgets))
+                                                           dict(self.folder_budgets), cancellable=True)
 
     def shutdown(self) -> None:
         """Stop every background job before the window closes."""
         self.stop_scan()
-        for stop in self._tool_stops.values():
+        for stop in list(self._tool_stops.values()):
             stop.set()
-        for worker in self._tool_workers.values():
-            if worker.isRunning():
-                worker.wait()
-        if self.duplicate_phase in ("scan", "cancelling"):
-            self._duplicate_scan.stop()
-            self._duplicate_scan.wait()
-        elif self.duplicate_phase == "recycle":
-            self._duplicate_recycle.wait()
+        for worker in list(self._tool_workers.values()):
+            try:
+                if worker.isRunning():
+                    worker.wait(15000)
+            except RuntimeError:
+                pass
         for name in ("_games_w", "_an_w"):
             w = getattr(self, name, None)
-            if w and w.isRunning():
-                w.stop()
+            try:
+                if w and w.isRunning():
+                    w.stop()
+            except RuntimeError:
+                pass
         for name in ("_games_w", "_an_w", "_ins_w", "_hid_w", "_wd_w", "_pv_w"):
             w = getattr(self, name, None)
-            if w and w.isRunning():
-                w.wait(15000)
+            try:
+                if w and w.isRunning():
+                    w.wait(15000)
+            except RuntimeError:
+                pass
 
     def sorted_items(self) -> list[ScanItem]:
         return sorted(self.items.values(), key=lambda i: i.size, reverse=True)

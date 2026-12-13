@@ -89,6 +89,15 @@ def preferred_link_type(target: str) -> str:
     return "junction" if junction_possible(target) else "symlink"
 
 
+def _cleanup_stray_dir(path: str) -> None:
+    """Remove an empty non-link directory left behind by a failed junction attempt."""
+    if os.path.isdir(path) and not is_link(path):
+        try:
+            os.rmdir(path)
+        except OSError:
+            pass
+
+
 def create_junction(link: str, target: str) -> None:
     if os.path.lexists(link):
         raise LinkError(f"Cannot create junction, path exists: {link}")
@@ -98,10 +107,12 @@ def create_junction(link: str, target: str) -> None:
 
         _winapi.CreateJunction(target, os.path.abspath(link))
     except (ImportError, AttributeError, OSError):
+        _cleanup_stray_dir(link)
         result = subprocess.run(
             ["cmd", "/c", "mklink", "/J", link, target],
             capture_output=True, text=True, creationflags=CREATE_NO_WINDOW)
         if result.returncode != 0 or not is_link(link):
+            _cleanup_stray_dir(link)
             raise LinkError(f"mklink /J failed: {result.stdout.strip()} {result.stderr.strip()}")
 
 

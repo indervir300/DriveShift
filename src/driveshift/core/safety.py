@@ -61,13 +61,15 @@ def protected_trees() -> list[tuple[str, str]]:
     pf = _env("ProgramFiles", system_drive() + "\\Program Files")
     pf86 = _env("ProgramFiles(x86)", system_drive() + "\\Program Files (x86)")
     pdata = _env("ProgramData", system_drive() + "\\ProgramData")
+    local = _env("LOCALAPPDATA")
+    appdata = _env("APPDATA")
     sd = system_drive() + "\\"
     trees = [
         (sysroot, "Windows system folder"),
         (pf, "installed programs (Program Files)"),
         (pf86, "installed programs (Program Files (x86))"),
         (_env("ProgramW6432", pf), "installed programs (Program Files)"),
-        (os.path.join(pdata, "Microsoft"), "Windows data in ProgramData"),
+        (os.path.join(pdata, "Microsoft") if pdata else "", "Windows data in ProgramData"),
         (os.path.join(sd, "System Volume Information"), "system restore data"),
         (os.path.join(sd, "$Recycle.Bin"), "recycle bin"),
         (os.path.join(sd, "Recovery"), "recovery environment"),
@@ -75,8 +77,8 @@ def protected_trees() -> list[tuple[str, str]]:
         (os.path.join(sd, "EFI"), "boot files"),
         (os.path.join(sd, "$WinREAgent"), "recovery environment"),
         (os.path.join(sd, "Config.Msi"), "installer rollback data"),
-        (os.path.join(_env("LOCALAPPDATA"), "Microsoft", "Windows"), "Windows shell data"),
-        (os.path.join(_env("APPDATA"), "Microsoft", "Windows"), "Windows shell data"),
+        (os.path.join(local, "Microsoft", "Windows") if local else "", "Windows shell data"),
+        (os.path.join(appdata, "Microsoft", "Windows") if appdata else "", "Windows shell data"),
         (data_dir(), "DriveShift's own data"),
     ]
     if getattr(sys, "frozen", False):
@@ -87,26 +89,29 @@ def protected_trees() -> list[tuple[str, str]]:
 def protected_exact() -> list[tuple[str, str]]:
     """Folders that must not be moved themselves (their children may be)."""
     profile = _env("USERPROFILE")
+    local = _env("LOCALAPPDATA")
+    appdata = _env("APPDATA")
     users = os.path.dirname(profile) if profile else system_drive() + "\\Users"
     items = [
         (users, "the Users folder"),
         (profile, "your user profile"),
         (os.path.join(users, "Default"), "the default user profile"),
         (os.path.join(users, "Public"), "the public profile"),
-        (os.path.join(profile, "AppData"), "the AppData root"),
-        (_env("LOCALAPPDATA"), "the AppData\\Local root"),
-        (_env("APPDATA"), "the AppData\\Roaming root"),
-        (os.path.join(profile, "AppData", "LocalLow"), "the AppData\\LocalLow root"),
-        (os.path.join(_env("LOCALAPPDATA"), "Packages"), "the Store apps root"),
-        (os.path.join(_env("LOCALAPPDATA"), "Programs"), "the per-user programs root"),
-        (os.path.join(_env("LOCALAPPDATA"), "Temp"), "the Temp folder (clean it instead)"),
+        (os.path.join(profile, "AppData") if profile else "", "the AppData root"),
+        (local, "the AppData\\Local root"),
+        (appdata, "the AppData\\Roaming root"),
+        (os.path.join(profile, "AppData", "LocalLow") if profile else "", "the AppData\\LocalLow root"),
+        (os.path.join(local, "Packages") if local else "", "the Store apps root"),
+        (os.path.join(local, "Programs") if local else "", "the per-user programs root"),
+        (os.path.join(local, "Temp") if local else "", "the Temp folder (clean it instead)"),
         (_env("TEMP"), "the Temp folder (clean it instead)"),
         (_env("ProgramData"), "the ProgramData root"),
         (_env("OneDrive"), "your OneDrive folder"),
     ]
-    for known in ("Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos"):
-        items.append((os.path.join(profile, known),
-                      f"the {known} library (use its Properties > Location tab instead)"))
+    if profile:
+        for known in ("Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos"):
+            items.append((os.path.join(profile, known),
+                          f"the {known} library (use its Properties > Location tab instead)"))
     return [(p, r) for p, r in items if p]
 
 
@@ -132,7 +137,8 @@ def classify_path(path: str) -> list[Check]:
         checks.append(Check(WARN, "Shared program data",
                             "Folders in ProgramData are used by services for all users; make sure the "
                             "owning program is closed and supports this."))
-    if is_within(p, os.path.join(_env("LOCALAPPDATA"), "Packages")):
+    local = _env("LOCALAPPDATA")
+    if local and is_within(p, os.path.join(local, "Packages")):
         checks.append(Check(WARN, "Store app data",
                             "Microsoft Store apps may not follow links in their package folder."))
     onedrive = _env("OneDrive")
@@ -149,6 +155,8 @@ def running_matches(patterns: list[str]) -> list[str]:
     hits = set()
     for pattern in patterns:
         pat = pattern.lower()
+        if pat.endswith(".exe"):
+            pat = pat[:-4]
         for n in names:
             if fnmatch.fnmatch(n, pat):
                 hits.add(n)
@@ -256,6 +264,16 @@ def preflight_move(source: str, target: str, size: int, processes: list[str] | N
     checks += classify_path(source)
     if any(c.level == BLOCK for c in checks):
         return Preflight(checks)
+    _, src_fs = volume_info(volume_root(source))
+    if src_fs and src_fs.upper() not in ("NTFS", "REFS"):
+        checks.append(Check(BLOCK, "Unsupported source file system",
+                            f"{volume_root(source)} uses {src_fs}. Directory junctions and symbolic links "
+                            "require NTFS or ReFS."))
+    for tree, reason in protected_trees():
+        if is_within(target, tree):
+            checks.append(Check(BLOCK, "Protected target location",
+                                f"{target} is inside {reason}. Choose another destination."))
+            break
     if is_within(target, source) or is_within(source, target):
         checks.append(Check(BLOCK, "Target overlaps the folder", "The target cannot be inside the folder or vice versa."))
     if os.path.exists(target):
@@ -328,6 +346,24 @@ def preflight_restore(source: str, target: str, size: int, processes: list[str] 
     return Preflight(checks, needs_admin)
 
 
+def _cleanable_protected_paths() -> list[str]:
+    """Narrow allowlist of system/temp cache folders that DriveShift explicitly offers to clean."""
+    sysroot = _env("SystemRoot", system_drive() + "\\Windows")
+    pdata = _env("ProgramData", system_drive() + "\\ProgramData")
+    local = _env("LOCALAPPDATA")
+    allowed = [
+        _env("TEMP"),
+        os.path.join(local, "Temp") if local else "",
+        os.path.join(sysroot, "SoftwareDistribution", "Download") if sysroot else "",
+        os.path.join(sysroot, "Minidump") if sysroot else "",
+        os.path.join(sysroot, "LiveKernelReports") if sysroot else "",
+    ]
+    if pdata:
+        for sub in ("ReportArchive", "ReportQueue", "Temp"):
+            allowed.append(os.path.join(pdata, "Microsoft", "Windows", "WER", sub))
+    return [p for p in allowed if p]
+
+
 def preflight_clean(path: str, processes: list[str] | None = None, admin: bool = False) -> Preflight:
     checks: list[Check] = []
     needs_admin = False
@@ -337,6 +373,22 @@ def preflight_clean(path: str, processes: list[str] | None = None, admin: bool =
     p = norm(real)
     if os.path.splitdrive(p)[1].strip("\\/") == "":
         return Preflight([Check(BLOCK, "Refusing to clean a drive root", real)])
+    if is_within(p, data_dir()):
+        return Preflight([Check(BLOCK, "Protected location",
+                                f"{real} is inside DriveShift's own data. DriveShift never cleans this.")])
+    if getattr(sys, "frozen", False) and is_within(p, os.path.dirname(sys.executable)):
+        return Preflight([Check(BLOCK, "Protected location",
+                                f"{real} is inside DriveShift itself. DriveShift never cleans this.")])
+    allow_protected = any(is_within(p, allowed) for allowed in _cleanable_protected_paths())
+    if not allow_protected:
+        for tree, reason in protected_trees():
+            if is_within(p, tree):
+                return Preflight([Check(BLOCK, "Protected location",
+                                        f"{real} is inside {reason}. DriveShift never cleans this.")])
+        for exact, reason in protected_exact():
+            if p == norm(exact):
+                return Preflight([Check(BLOCK, "Protected folder",
+                                        f"This is {reason}; DriveShift never cleans this folder.")])
     running = running_matches(processes or [])
     if running:
         checks.append(Check(BLOCK, "Related programs are running", "Close these first: " + ", ".join(running)))

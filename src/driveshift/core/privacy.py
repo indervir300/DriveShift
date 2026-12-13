@@ -222,7 +222,7 @@ def _mru_strings(key: str) -> list[Entry]:
     for name, (v, _t) in vals.items():
         if name in ("MRUList", "MRUListEx"):
             continue
-        text = v.rstrip("\\1") if isinstance(v, str) else _utf16_first(v)
+        text = v.removesuffix("\\1") if isinstance(v, str) else _utf16_first(v)
         if text:
             items.append((order.find(name) if isinstance(order, str) and name in order else 99, Entry(text)))
     return [e for _, e in sorted(items, key=lambda x: x[0])]
@@ -348,7 +348,13 @@ def trace_thumbnails() -> Trace:
 
 def trace_notifications() -> Trace:
     db = os.path.join(os.environ.get("LOCALAPPDATA", ""), r"Microsoft\Windows\Notifications\wpndatabase.db")
-    size = sum(os.path.getsize(p) for p in glob.glob(db + "*")) if os.path.exists(db) else 0
+    size = 0
+    if os.path.exists(db):
+        for p in glob.glob(db + "*"):
+            try:
+                size += os.path.getsize(p)
+            except OSError:
+                pass
     return Trace("notifications", "Notification history",
                  "Text of notifications (messages, mail previews) is kept in a database until it is cleaned.",
                  "bell", [], 1 if size else 0, size, setting="ms-settings:notifications",
@@ -408,8 +414,12 @@ def trace_browsers() -> Trace:
             size += s
             entries.append(Entry(f"{b} ({os.path.basename(os.path.dirname(hist))})", hist, os.path.getmtime(hist)))
     for hist in glob.glob(os.path.join(os.environ.get("APPDATA", ""), r"Mozilla\Firefox\Profiles\*\places.sqlite")):
-        size += os.path.getsize(hist)
-        entries.append(Entry("Firefox", hist, os.path.getmtime(hist)))
+        try:
+            size += os.path.getsize(hist)
+            mtime = os.path.getmtime(hist)
+        except OSError:
+            continue
+        entries.append(Entry("Firefox", hist, mtime))
     return Trace("browsers", "Browser history databases",
                  "Each browser profile keeps its own history. Clear it inside the browser (Ctrl+Shift+Del) so it "
                  "stays consistent.", "external", entries, len(entries), size,
@@ -454,13 +464,18 @@ def clear_trace(t: Trace) -> dict:
         parts = []
         for i, key in enumerate(t.keys):
             tmp = path + f".{i}"
-            r = subprocess.run(["reg", "export", "HKCU\\" + key, tmp, "/y"], capture_output=True,
-                               creationflags=CREATE_NO_WINDOW, timeout=60)
-            if r.returncode == 0 and os.path.exists(tmp):
-                with open(tmp, encoding="utf-16") as f:
-                    text = f.read()
-                parts.append(text if not parts else text.split("\n", 1)[1])
-                os.remove(tmp)
+            try:
+                r = subprocess.run(["reg", "export", "HKCU\\" + key, tmp, "/y"], capture_output=True,
+                                   creationflags=CREATE_NO_WINDOW, timeout=60)
+                if r.returncode == 0 and os.path.exists(tmp):
+                    with open(tmp, encoding="utf-16") as f:
+                        text = f.read()
+                    parts.append(text if not parts else text.split("\n", 1)[1])
+            finally:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
         if not parts:
             return {"cleared": 0, "skipped": 0, "backup": ""}
         with open(path, "w", encoding="utf-16") as f:

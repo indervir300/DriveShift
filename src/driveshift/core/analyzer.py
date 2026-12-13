@@ -244,13 +244,22 @@ def discover_hidden(catalog_paths: set[str], min_size: int = 500 * 1024 * 1024,
     try:
         for e in os.scandir(home):
             if e.name.startswith(".") and e.is_dir(follow_symlinks=False):
+                try:
+                    if _is_reparse(e.stat(follow_symlinks=False)):
+                        continue
+                except OSError:
+                    continue
                 cands.append((e.path, "User profile"))
     except OSError:
         pass
 
-    def overlaps(p: str) -> bool:
+    def inside_known(p: str) -> bool:
         n = os.path.normcase(p)
-        return any(n == k or k.startswith(n + "\\") or n.startswith(k + "\\") for k in known)
+        return any(n == k or n.startswith(k + "\\") for k in known)
+
+    def has_known_child(p: str) -> bool:
+        n = os.path.normcase(p)
+        return any(k.startswith(n + "\\") for k in known)
 
     out: list[Discovery] = []
 
@@ -268,7 +277,9 @@ def discover_hidden(catalog_paths: set[str], min_size: int = 500 * 1024 * 1024,
         for d in pool.map(work, cands):
             if d is None:
                 continue
-            if overlaps(d.path):
+            if inside_known(d.path):
+                continue
+            if has_known_child(d.path):
                 # a catalog entry lives inside: report the remainder only if it is still large
                 inner = sum(_size_quiet(k) for k in known if k.startswith(os.path.normcase(d.path) + "\\"))
                 if d.size - inner < min_size:

@@ -128,13 +128,16 @@ _PATTERNS = {
     "AWS access key ID": re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"),
     "GitHub token": re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})\b"),
     "Stripe secret key": re.compile(r"\bsk_(?:live|test)_[A-Za-z0-9]{16,}\b"),
+    "Google API key": re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"),
+    "Slack token": re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"),
+    "AI provider API key": re.compile(r"\bsk-(?:proj|ant-api\d{2})-[A-Za-z0-9_-]{20,}\b"),
     "Private key": re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----"),
     "Likely credential assignment": re.compile(
         r"(?im)^\s*(?:export\s+)?[\w.-]*(?:secret|password|passwd|token|api[_-]?key)[\w.-]*"
         r"\s*[:=]\s*[\"']?(?!\$|<|replace|changeme|your[_-]|example|dummy)[^\s\"'<>#]{8,}"),
 }
-_TEXT_EXTENSIONS = {".txt", ".json", ".toml", ".yml", ".yaml", ".ini", ".cfg", ".conf", ".pem", ".key", ".ps1"}
-_SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", "target", "build", "dist", "Library"}
+_TEXT_EXTENSIONS = {".txt", ".json", ".toml", ".yml", ".yaml", ".ini", ".cfg", ".conf", ".env", ".pem", ".key", ".ps1"}
+_SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", "target", "build", "dist", "library"}
 
 
 def secret_check(root: str) -> tuple[list[tuple[str, str]], int]:
@@ -143,7 +146,8 @@ def secret_check(root: str) -> tuple[list[tuple[str, str]], int]:
         raise ValueError("Choose a regular project or configuration folder.")
     hits, count = [], 0
     for directory, names, files in os.walk(path):
-        names[:] = [n for n in names if n not in _SKIP_DIRS and not links.link_kind(os.path.join(directory, n))]
+        names[:] = [n for n in names if n.casefold() not in _SKIP_DIRS
+                    and not links.link_kind(os.path.join(directory, n))]
         for name in files:
             low = name.lower()
             candidate = Path(directory) / name

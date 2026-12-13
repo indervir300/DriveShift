@@ -132,7 +132,8 @@ def run_move(spec: dict, rep: Reporter, cancel: CancelFn = _never) -> dict:
         src_m = build_manifest(old, cancel)
         dst_m = build_manifest(target, cancel)
         problems = compare_manifests(src_m, dst_m, exact=not merge,
-                                     check_mtime=bool(spec.get("check_mtime", True)) and not merge)
+                                     check_mtime=bool(spec.get("check_mtime", True)) and not merge,
+                                     keep_newer=merge)
         if problems:
             for p in problems:
                 rep.log(p, "error")
@@ -339,9 +340,19 @@ def run_repair(spec: dict, rep: Reporter, cancel: CancelFn = _never) -> dict:
         elif action == "retarget":
             if not os.path.isdir(target):
                 raise JobFailed(f"Target {target} does not exist.")
+            old_target = links.link_target(source) if links.is_link(source) else None
+            old_kind = links.link_kind(source) if old_target else None
             if links.is_link(source):
                 links.remove_link(source)
-            kind = links.create_link(source, target, spec.get("link_type"))
+            try:
+                kind = links.create_link(source, target, spec.get("link_type"))
+            except BaseException:
+                if old_target and not os.path.lexists(source):
+                    try:
+                        links.create_link(source, old_target, old_kind)
+                    except OSError:
+                        pass
+                raise
             hist.link_type = kind
         elif action == "recreate":
             os.makedirs(target, exist_ok=True)
@@ -424,7 +435,8 @@ def run_batch(spec: dict, rep: Reporter, cancel: CancelFn = _never) -> dict:
         results.append(r)
         total += int(r.get("bytes", 0) or 0)
     failed = [r for r in results if r["status"] not in ("ok", "partial")]
-    status = "ok" if not failed and len(results) == len(spec["jobs"]) else (
+    partial = [r for r in results if r["status"] == "partial"]
+    status = ("partial" if partial else "ok") if not failed and len(results) == len(spec["jobs"]) else (
         "cancelled" if cancel() else "partial" if len(failed) < len(results) else "failed")
     verb = "Freed" if spec.get("verb") != "moved" else "Moved"
     return {"status": status, "bytes": total,

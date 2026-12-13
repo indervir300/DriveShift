@@ -43,11 +43,25 @@ def _cmd_scan(args) -> int:
     from .core.fsutil import human_size
     from .core.winapi import list_drives
 
-    for d in list_drives():
-        print(f"{d.letter} {d.label or '':<14} {d.filesystem:<6} {human_size(d.free):>10} free of {human_size(d.total)}")
+    drives = list_drives()
     items = scanner.discover(load_catalog())
     scanner.measure(items)
     items.sort(key=lambda i: i.size, reverse=True)
+    if args.json:
+        import json
+
+        payload = {
+            "drives": [{"letter": d.letter, "label": d.label, "filesystem": d.filesystem,
+                        "free_bytes": d.free, "total_bytes": d.total} for d in drives],
+            "items": [{"name": it.name, "path": it.path, "status": it.status, "bytes": it.size,
+                       "files": it.files, "category": it.category, "link_target": it.link_target}
+                      for it in items],
+            "on_system_bytes": sum(i.size for i in items if i.status == scanner.ON_SYSTEM),
+        }
+        print(json.dumps(payload, ensure_ascii=False))
+        return 0
+    for d in drives:
+        print(f"{d.letter} {d.label or '':<14} {d.filesystem:<6} {human_size(d.free):>10} free of {human_size(d.total)}")
     print()
     for it in items:
         extra = f" -> {it.link_target}" if it.link_target else ""
@@ -71,8 +85,9 @@ def _cmd_move(args) -> int:
         return 2
     source = os.path.abspath(args.source)
     target = args.target or jobs.default_target_for(source, root)
+    threads = max(1, min(128, args.threads))
     spec = {"kind": "move", "source": source, "target": target, "processes": args.process or [],
-            "threads": args.threads}
+            "threads": threads}
     print(f"Moving {source} -> {target}")
     result = jobs.run_job(spec, jobs.Reporter())
     print(result["message"])
@@ -111,9 +126,50 @@ def _cmd_history(args) -> int:
     from .core import history
     from .core.fsutil import human_size
 
-    for h in history.load()[-args.limit:]:
+    limit = max(1, args.limit)
+    for h in history.load()[-limit:]:
         print(f"{h.when}  {h.op:<8} {h.status:<10} {human_size(h.bytes):>10}  {h.source}  {h.message}")
     return 0
+
+
+def _cmd_secrets(args) -> int:
+    from .core import privacy_tools
+
+    try:
+        hits, scanned = privacy_tools.secret_check(args.path)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    if args.json:
+        import json
+
+        print(json.dumps({"scanned_files": scanned,
+                          "findings": [{"path": p, "kind": k} for p, k in hits]}, ensure_ascii=False))
+        return 1 if hits else 0
+    print(f"Scanned {scanned:,} file(s); {len(hits):,} likely secret pattern(s) found.")
+    for path, kind in hits:
+        print(f"  {kind:<30} {path}")
+    return 1 if hits else 0
+
+
+def _cmd_clean(args) -> int:
+    from .core import jobs, safety
+    from .core.fsutil import folder_size, human_size
+
+    source = os.path.abspath(args.source)
+    pre = safety.preflight_clean(source, args.process or [])
+    if pre.blocked:
+        print("Safety checks failed: " + "; ".join(c.title for c in pre.checks if c.level == safety.BLOCK),
+              file=sys.stderr)
+        return 1
+    size = folder_size(source)
+    if not args.yes:
+        print(f"Would clean {human_size(size.bytes)} ({size.files:,} files) inside {source}.")
+        print("Re-run with --yes to delete its contents (the folder itself is kept).")
+        return 0
+    result = jobs.run_job({"kind": "clean", "source": source, "processes": args.process or []}, jobs.Reporter())
+    print(result["message"])
+    return 0 if result["status"] in ("ok", "partial") else 1
 
 
 def _cmd_games(args) -> int:
@@ -245,7 +301,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--tray", action="store_true", help="start minimized to the notification area")
     sub = parser.add_subparsers(dest="cmd")
     sub.add_parser("gui", help="start the graphical app (default)")
-    sub.add_parser("scan", help="list known heavy folders and their sizes")
+    p = sub.add_parser("scan", help="list known heavy folders and their sizes")
+    p.add_argument("--json", action="store_true", help="write scan data as JSON")
     p = sub.add_parser("move", help="move a folder and link it")
     p.add_argument("source")
     p.add_argument("--to", help="target root folder, e.g. D:\\DriveShift")
@@ -255,9 +312,16 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("restore", help="move a relocated folder back and remove the link")
     p.add_argument("source")
     p.add_argument("--process", action="append")
+    p = sub.add_parser("clean", help="empty the contents of a cache folder (safe checks apply)")
+    p.add_argument("source")
+    p.add_argument("--process", action="append", help="process name that must not be running (repeatable)")
+    p.add_argument("--yes", action="store_true", help="confirm deletion (default is dry-run preview)")
     sub.add_parser("verify", help="check all relocations")
     p = sub.add_parser("history", help="show the operation log")
     p.add_argument("--limit", type=int, default=50)
+    p = sub.add_parser("secrets", help="scan a folder for likely secret patterns without showing values")
+    p.add_argument("path")
+    p.add_argument("--json", action="store_true", help="write findings as JSON")
     p = sub.add_parser("games", help="list installed games and their hidden data")
     p.add_argument("--json", action="store_true", help="write scan data as JSON")
     p = sub.add_parser("analyze", help="deep space analysis of a drive or folder")
@@ -275,8 +339,9 @@ def main(argv: list[str] | None = None) -> int:
         from .core.jobs import run_job_file
 
         return run_job_file(args.job)
-    handlers = {"scan": _cmd_scan, "move": _cmd_move, "restore": _cmd_restore,
-                "verify": _cmd_verify, "history": _cmd_history, "games": _cmd_games, "analyze": _cmd_analyze,
+    handlers = {"scan": _cmd_scan, "move": _cmd_move, "restore": _cmd_restore, "clean": _cmd_clean,
+                "verify": _cmd_verify, "history": _cmd_history,
+                "secrets": _cmd_secrets, "games": _cmd_games, "analyze": _cmd_analyze,
                 "insights": _cmd_insights, "watchdog": _cmd_watchdog, "privacy": _cmd_privacy, "doctor": _cmd_doctor}
     if args.cmd in handlers:
         _ensure_console()

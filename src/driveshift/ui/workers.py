@@ -7,9 +7,9 @@ import os
 import threading
 import uuid
 
-from PySide6.QtCore import QFile, QObject, QThread, QTimer, Signal
+from PySide6.QtCore import QObject, QThread, QTimer, Signal
 
-from ..core import duplicates, history, jobs, scanner
+from ..core import jobs, scanner
 from ..core.appdata import history_path, jobs_dir
 from ..core.catalog import Catalog
 from ..core.fsutil import Cancelled
@@ -93,11 +93,21 @@ class JobController(QObject):
         self._thread: _JobThread | None = None
         self._timer: QTimer | None = None
         self._handle = None
+        self._job_file = ""
         self._status_file = ""
         self._cancel_file = ""
         self._pos = 0
         self._finished = False
         self.done.connect(self._mark_finished)
+
+    def _cleanup_files(self) -> None:
+        for path in (self._job_file, self._status_file, self._cancel_file):
+            if path:
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+        self._job_file = self._status_file = self._cancel_file = ""
 
     def _mark_finished(self, _):
         self._finished = True
@@ -131,11 +141,13 @@ class JobController(QObject):
         spec["status_file"] = self._status_file
         spec["cancel_file"] = self._cancel_file
         job_file = base + ".job.json"
+        self._job_file = job_file
         with open(job_file, "w", encoding="utf-8") as fh:
             json.dump(spec, fh, indent=2)
         open(self._status_file, "w").close()
         self._handle = run_elevated(["--job", job_file])
         if not self._handle:
+            self._cleanup_files()
             self.log.emit("Administrator permission was not granted.", "error")
             self.done.emit({"status": "failed", "message": "Administrator permission was not granted."})
             return False
@@ -163,6 +175,7 @@ class JobController(QObject):
         if self._handle:
             close_handle(self._handle)
             self._handle = None
+        self._cleanup_files()
 
     def _read_status(self) -> bool:
         try:
@@ -210,32 +223,6 @@ class FuncWorker(QThread):
             self.result.emit(self.fn(*self.args, **self.kwargs))
         except Exception as exc:  # surfaced in the UI
             self.failed.emit(str(exc))
-
-
-class DuplicateScanWorker(FuncWorker):
-    progress = Signal(str, "qint64")
-
-    def __init__(self, roots: tuple[str, ...], parent=None):
-        self._stop = threading.Event()
-        super().__init__(duplicates.find_duplicates, roots, parent=parent, progress=self._notify,
-                         cancel=self._stop.is_set)
-
-    def _notify(self, phase: str, files: int) -> None:
-        self.progress.emit(phase, files)
-
-    def stop(self) -> None:
-        self._stop.set()
-
-
-def move_file_to_bin(path: str) -> None:
-    size = os.lstat(path).st_size
-    file = QFile(path)
-    if not file.moveToTrash():
-        raise OSError(file.errorString())
-    try:
-        history.append(history.HistoryEntry(op="recycle", source=path, bytes=size, files=1))
-    except OSError:
-        pass
 
 
 class GamesWorker(QThread):

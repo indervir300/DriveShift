@@ -114,13 +114,15 @@ def build_manifest(root: str, cancel: Callable[[], bool] | None = None) -> Manif
 
 
 def compare_manifests(source: Manifest, copy: Manifest, *, exact: bool = True,
-                      check_mtime: bool = True) -> list[str]:
+                      check_mtime: bool = True, keep_newer: bool = False) -> list[str]:
     """Problems found when checking *copy* against *source* (empty list = OK)."""
     problems: list[str] = []
     for rel, (size, mtime) in source.files.items():
         other = copy.files.get(rel)
         if other is None:
             problems.append(f"missing file: {rel}")
+        elif keep_newer and other[1] > mtime + 2.0:
+            pass  # merge mode (/XO): target intentionally kept a newer version
         elif other[0] != size:
             problems.append(f"size differs: {rel} ({size} vs {other[0]})")
         elif check_mtime and abs(other[1] - mtime) > 2.0:
@@ -138,6 +140,8 @@ def compare_manifests(source: Manifest, copy: Manifest, *, exact: bool = True,
             problems.append(f"unexpected extra file in copy: {rel}")
     if source.errors:
         problems.extend(f"unreadable in source: {e}" for e in source.errors[:20])
+    if copy.errors:
+        problems.extend(f"unreadable in copy: {e}" for e in copy.errors[:20])
     return problems
 
 
@@ -155,6 +159,14 @@ def _unlink(path: str) -> None:
     except PermissionError:
         os.chmod(path, stat.S_IWRITE)  # clear read-only
         os.unlink(path)
+
+
+def _rmdir(path: str) -> None:
+    try:
+        os.rmdir(path)
+    except PermissionError:
+        os.chmod(path, stat.S_IWRITE)  # clear read-only
+        os.rmdir(path)
 
 
 def _iter_entries(path: str) -> Iterator[os.DirEntry]:
@@ -183,12 +195,12 @@ def delete_tree(path: str, *, keep_root: bool = False,
                 if _is_reparse(entry):
                     # A link: remove the link itself, never its target.
                     if entry.is_dir(follow_symlinks=False) or _is_dir_link(entry.path):
-                        os.rmdir(entry.path)
+                        _rmdir(entry.path)
                     else:
                         _unlink(entry.path)
                 elif entry.is_dir(follow_symlinks=False):
                     if remove_dir_contents(entry.path):
-                        os.rmdir(entry.path)
+                        _rmdir(entry.path)
                     else:
                         clean = False
                 else:
@@ -208,11 +220,14 @@ def delete_tree(path: str, *, keep_root: bool = False,
         return result
     if _path_is_link(path):
         if not keep_root:
-            os.rmdir(path)
+            if _is_dir_link(path):
+                _rmdir(path)
+            else:
+                _unlink(path)
         return result
     if remove_dir_contents(path) and not keep_root:
         try:
-            os.rmdir(path)
+            _rmdir(path)
         except OSError as exc:
             result.failed.append(f"{path}: {exc}")
     return result

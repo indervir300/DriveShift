@@ -18,6 +18,8 @@ def path_doctor(path: str | None = None) -> dict:
     seen, duplicates, missing, relative = set(), [], [], []
     for raw in source.split(os.pathsep):
         item = os.path.expandvars(raw.strip().strip('"'))
+        if not item:
+            continue
         if not os.path.isabs(item):
             relative.append(item)
             continue
