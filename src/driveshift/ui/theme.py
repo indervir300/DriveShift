@@ -212,6 +212,19 @@ QHeaderView::section {{
 }}
 QTableCornerButton::section {{ background: {p.surface}; border: none; }}
 
+/* ---- grid view cards ---- */
+QFrame#Tile {{ background: {p.base}; border: 1px solid {p.border}; border-radius: 10px; }}
+QFrame#Tile:hover {{ background: {p.hover}; border-color: {p.border_strong}; }}
+QFrame#Tile[selected="true"] {{ background: {p.active}; border-color: {p.accent}; }}
+QFrame#Tile QLabel {{ background: transparent; }}
+QPushButton#GameTile {{ background: {p.base}; border: 1px solid {p.border}; border-radius: 10px; text-align: left;
+    padding: 0; min-height: 196px; max-height: 196px; }}
+QPushButton#GameTile:hover {{ background: {p.hover}; border-color: {p.border_strong}; }}
+QPushButton#GameTile[selected="true"], QPushButton#GameTile:pressed {{ background: {p.active};
+    border-color: {p.accent}; }}
+QPushButton#GameTile:focus {{ border-color: {p.accent}; }}
+QPushButton#GameTile QLabel {{ background: transparent; }}
+
 /* ---- drives page ---- */
 QFrame#DriveTile {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 8px; }}
 QFrame#DriveTile:hover {{ background: {p.hover}; border-color: {p.border_strong}; }}

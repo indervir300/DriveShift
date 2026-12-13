@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import (QEasingCurve, QPoint, QPropertyAnimation, QRectF, QSize, Qt, QTimer, Signal)
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import (QButtonGroup, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QButtonGroup, QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                                QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
 from . import theme
@@ -112,6 +112,7 @@ def clear_layout(lay) -> None:
     while lay.count():
         item = lay.takeAt(0)
         if item.widget():
+            item.widget().hide()      # deleteLater is deferred; hide now so stale widgets never overlap new ones
             item.widget().deleteLater()
         elif item.layout():
             clear_layout(item.layout())
@@ -320,6 +321,110 @@ class Segmented(QFrame):
     def set_value(self, key: str) -> None:
         if key in self.buttons:
             self.buttons[key].setChecked(True)
+
+
+class ViewToggle(QFrame):
+    """Icon-only list / grid switch. The choice is remembered per page in settings.extra["view_modes"]."""
+
+    changed = Signal(str)
+    MODES = (("list", "list", "List view"), ("grid", "layout-grid", "Grid view"))
+
+    def __init__(self, settings, page_key: str, default: str = "list", parent=None):
+        super().__init__(parent)
+        self.settings = settings
+        self.page_key = page_key
+        pal = theme.current()
+        self.setObjectName("ViewToggle")
+        self.setStyleSheet(f"""
+            QFrame#ViewToggle {{ background: {pal.hover}; border: 1px solid {pal.border}; border-radius: 7px; }}
+            QFrame#ViewToggle QPushButton {{ background: transparent; border: 1px solid transparent;
+                border-radius: 5px; min-height: 24px; max-height: 24px; min-width: 30px; max-width: 30px; padding: 0; }}
+            QFrame#ViewToggle QPushButton:hover {{ background: {pal.active}; }}
+            QFrame#ViewToggle QPushButton:checked {{ background: {pal.surface}; border-color: {pal.border_strong}; }}
+        """)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(2, 2, 2, 2)
+        lay.setSpacing(2)
+        self.group = QButtonGroup(self)
+        self.buttons: dict[str, QPushButton] = {}
+        current = (settings.extra.get("view_modes") or {}).get(page_key, default)
+        for key, icon_name, tip in self.MODES:
+            b = QPushButton()
+            b.setCheckable(True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setToolTip(tip)
+            b.setAccessibleName(tip)
+            b.setIconSize(QSize(16, 16))
+            b.setIcon(icon(icon_name, pal.text2))
+            b.toggled.connect(lambda on, b=b, n=icon_name: b.setIcon(icon(n, pal.text if on else pal.text2)))
+            b.clicked.connect(lambda _=False, k=key: self._pick(k))
+            self.group.addButton(b)
+            self.buttons[key] = b
+            lay.addWidget(b)
+        self.buttons.get(current, self.buttons[default]).setChecked(True)
+
+    def value(self) -> str:
+        return next((k for k, b in self.buttons.items() if b.isChecked()), "list")
+
+    def _pick(self, key: str) -> None:
+        modes = dict(self.settings.extra.get("view_modes") or {})
+        if modes.get(self.page_key) != key:
+            modes[self.page_key] = key
+            self.settings.extra["view_modes"] = modes
+            try:
+                self.settings.save()
+            except OSError:
+                pass
+        self.changed.emit(key)
+
+
+class TileGrid(QWidget):
+    """Responsive grid: as many equal columns of at least *min_width* as fit, reflowed on resize."""
+
+    def __init__(self, min_width: int = 230, spacing: int = 10, parent=None):
+        super().__init__(parent)
+        self.min_width = min_width
+        self.grid = QGridLayout(self)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setHorizontalSpacing(spacing)
+        self.grid.setVerticalSpacing(spacing)
+        self.grid.setAlignment(Qt.AlignTop)
+        self.tiles: list[QWidget] = []
+        self._cols = 0
+
+    def set_tiles(self, tiles: list[QWidget]) -> None:
+        for t in self.tiles:
+            self.grid.removeWidget(t)
+            t.hide()
+            t.deleteLater()
+        self.tiles = list(tiles)
+        for t in self.tiles:
+            # tiles take the column width; their content may shrink, so the grid never scrolls sideways
+            t.setMinimumWidth(max(120, self.min_width - 40))
+            t.setSizePolicy(QSizePolicy.Ignored, t.sizePolicy().verticalPolicy())
+        self._cols = 0
+        self._relayout()
+
+    def _columns(self) -> int:
+        sp = self.grid.horizontalSpacing()
+        return max(1, (self.width() + sp) // (self.min_width + sp))
+
+    def _relayout(self) -> None:
+        cols = self._columns()
+        if cols == self._cols:
+            return
+        old = self._cols
+        self._cols = cols
+        for t in self.tiles:
+            self.grid.removeWidget(t)
+        for i, t in enumerate(self.tiles):
+            self.grid.addWidget(t, i // cols, i % cols)
+        for c in range(max(cols, old)):
+            self.grid.setColumnStretch(c, 1 if c < cols else 0)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._relayout()
 
 
 class CategoryIcon(QFrame):

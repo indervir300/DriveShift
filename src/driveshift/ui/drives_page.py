@@ -15,7 +15,7 @@ import time
 from PySide6.QtCore import QFileInfo, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPainterPath
 from PySide6.QtWidgets import (QAbstractItemView, QFileDialog, QFileIconProvider, QFrame, QGridLayout, QHBoxLayout,
-                               QHeaderView, QLabel, QMenu, QMessageBox, QProgressBar, QStackedWidget,
+                               QHeaderView, QLabel, QMenu, QMessageBox, QProgressBar, QSizePolicy, QStackedWidget,
                                QStyledItemDelegate, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from ..core import analyzer, scanner
@@ -25,7 +25,7 @@ from ..core.winapi import DriveInfo, list_drives, open_in_explorer, system_drive
 from . import theme
 from .pages import Page
 from .state import AppState
-from .widgets import Card, ElidedLabel, EmptyState, StorageBar, button, hbox, label
+from .widgets import Card, ElidedLabel, EmptyState, StorageBar, ViewToggle, button, hbox, label
 
 FULL_WARN = 0.90          # Explorer turns the bar red past this share used
 NODE_ROLE = Qt.UserRole
@@ -107,6 +107,44 @@ class DriveTile(QFrame):
         super().keyPressEvent(e)
 
 
+class DriveRow(DriveTile):
+    """List-view row for a drive, like File Explorer's Details view: one line per drive."""
+
+    def __init__(self, d: DriveInfo, scanned: str = "", selected: bool = False, parent=None):
+        QFrame.__init__(self, parent)
+        self.root = d.root
+        self.setObjectName("DriveTile")
+        self.setProperty("selected", selected)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setAccessibleName(f"{drive_title(d)}, {human_size(d.free)} free of {human_size(d.total)}")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(10, 6, 14, 6)
+        lay.setSpacing(12)
+        pic = QLabel()
+        pic.setFixedSize(24, 24)
+        pic.setPixmap(_icon_provider().icon(QFileInfo(d.root)).pixmap(QSize(24, 24)))
+        lay.addWidget(pic)
+        name = ElidedLabel(drive_title(d), "strong", Qt.ElideRight)
+        name.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)   # ElidedLabel defaults to Ignored
+        name.setFixedWidth(190)
+        lay.addWidget(name)
+        pal = theme.current()
+        share = d.used / d.total if d.total else 0
+        bar = StorageBar(8)
+        bar.set_segments([(d.used, pal.danger if share >= FULL_WARN else pal.accent)], d.total or 1)
+        lay.addWidget(bar, 1)
+        for text, width, role in ((f"{share:.0%} used", 70, "secondary"),
+                                  (f"{human_size(d.free)} free", 90, "secondary"),
+                                  (human_size(d.total), 80, "size"),
+                                  (d.filesystem or d.type_name, 60, "caption"),
+                                  (scanned or ("System" if d.is_system else ""), 120, "caption")):
+            cell = label(text, role)
+            cell.setFixedWidth(width)
+            cell.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            lay.addWidget(cell)
+
+
 # ------------------------------------------------------------------ share bar
 class ShareDelegate(QStyledItemDelegate):
     """Paints a share-of-parent bar with the percentage beside it."""
@@ -148,7 +186,9 @@ class DrivesPage(Page):
         self.folder_btn.clicked.connect(self._choose_folder)
         self.actions.addWidget(self.folder_btn)
 
-        self.body.addWidget(label("Devices and drives", "section"))
+        self.mode = ViewToggle(state.settings, "drives", default="grid")
+        self.mode.changed.connect(lambda _m: self._tiles())
+        self.body.addLayout(hbox(label("Devices and drives", "section"), None, self.mode))
         self.grid_host = QWidget()
         self.grid = QGridLayout(self.grid_host)
         self.grid.setContentsMargins(0, 0, 0, 0)
@@ -264,13 +304,15 @@ class DrivesPage(Page):
         if not drives:
             self.grid.addWidget(label("No drives were reported by Windows.", "secondary"), 0, 0)
             return
-        cols = 3 if len(drives) > 4 else min(len(drives), 3) or 1
+        grid = self.mode.value() == "grid"
+        cols = (3 if len(drives) > 4 else min(len(drives), 3) or 1) if grid else 1
+        self.grid.setVerticalSpacing(12 if grid else 4)
         for i, d in enumerate(drives):
-            tile = DriveTile(d, self._scanned_note(d.root), _same(d.root, self.selected))
+            tile = (DriveTile if grid else DriveRow)(d, self._scanned_note(d.root), _same(d.root, self.selected))
             tile.clicked.connect(self._tile_clicked)
             self.grid.addWidget(tile, i // cols, i % cols)
-        for c in range(cols):
-            self.grid.setColumnStretch(c, 1)
+        for c in range(3):
+            self.grid.setColumnStretch(c, 1 if c < cols else 0)
 
     def _tile_clicked(self, root: str) -> None:
         cached = self.state.drive_analyses.get(os.path.normcase(root))

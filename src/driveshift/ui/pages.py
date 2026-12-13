@@ -21,7 +21,7 @@ from . import theme
 from .icons import IconLabel
 from .state import AppState
 from .widgets import (Callout, Card, CategoryIcon, ElidedLabel, EmptyState, SearchField, Segmented, StatusText,
-                      StorageBar, button, clear_layout, divider, hbox, label, page_header, vbox)
+                      StorageBar, TileGrid, ViewToggle, button, clear_layout, divider, hbox, label, page_header, vbox)
 
 SMALL = 50 * 1024 * 1024
 RISK_TEXT = {
@@ -486,6 +486,56 @@ class FolderRow(QFrame):
         self.activated.emit(self.item)
 
 
+class FolderTile(QFrame):
+    """Grid-view card for a folder: icon, status, a large size figure and a bar relative to the biggest folder."""
+
+    clicked = Signal(object)
+    activated = Signal(object)
+
+    def __init__(self, item: ScanItem, measured: bool, selected: bool, grew: int = 0, largest: int = 0):
+        super().__init__()
+        self.item = item
+        self.setObjectName("Tile")
+        self.setProperty("selected", selected)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFixedHeight(168)
+        self.setToolTip(item.path)
+        pal = theme.current()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(14, 14, 14, 12)
+        lay.setSpacing(6)
+        text, st = item_status(item)
+        lay.addLayout(hbox(CategoryIcon(item.entry.category if item.entry else "", 36), None, StatusText(text, st),
+                           spacing=8))
+        lay.addSpacing(2)
+        lay.addWidget(ElidedLabel(item.name, "strong", Qt.ElideRight))
+        lay.addWidget(ElidedLabel(item.path, "caption"))
+        lay.addStretch(1)
+        size_row = hbox(label(human_size(item.size) if measured else "—", "value" if measured else "caption"), None,
+                        spacing=6)
+        if grew and measured:
+            g = label(("+" if grew > 0 else "−") + human_size(abs(grew)), "caption")
+            g.setToolTip("Change since the scan about a day ago")
+            if grew >= 100 * 1024 * 1024:
+                g.setStyleSheet(f"color: {pal.warning};")
+            size_row.addWidget(g, 0, Qt.AlignBottom)
+        lay.addLayout(size_row)
+        bar = StorageBar(6)
+        color = {"info": pal.accent, "ok": pal.success, "danger": pal.danger}.get(st, other_used_color())
+        bar.set_segments([(item.size if measured else 0, color)], max(largest, 1))
+        lay.addWidget(bar)
+        for child in self.findChildren(QWidget):
+            child.setAttribute(Qt.WA_TransparentForMouseEvents)
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self.clicked.emit(self.item)
+        super().mousePressEvent(e)
+
+    def mouseDoubleClickEvent(self, e):
+        self.activated.emit(self.item)
+
+
 class Inspector(QFrame):
     def __init__(self, state: AppState):
         super().__init__()
@@ -608,12 +658,16 @@ class ScanPage(Page):
         bar.addStretch(1)
         self.summary = label("", "secondary")
         bar.addWidget(self.summary)
+        self.mode = ViewToggle(state.settings, "folders")
+        self.mode.changed.connect(lambda _m: self.rebuild())
+        bar.addWidget(self.mode)
         self.body.addLayout(bar)
 
         split = QHBoxLayout()
         split.setSpacing(16)
         self.list_card = Card((6, 6, 6, 6), 0)
-        head = QHBoxLayout()
+        self.list_head = QWidget()
+        head = QHBoxLayout(self.list_head)
         head.setContentsMargins(56, 6, 22, 8)
         head.setSpacing(12)
         head.addWidget(label("NAME", "th"), 1)
@@ -624,8 +678,9 @@ class ScanPage(Page):
         z.setFixedWidth(80)
         z.setAlignment(Qt.AlignRight)
         head.addWidget(z)
-        self.list_card.add(head)
-        self.list_card.add(divider())
+        self.list_card.add(self.list_head)
+        self.list_rule = self.list_card.add(divider())
+        self._cards: list[QWidget] = []
         area = QScrollArea()
         area.setWidgetResizable(True)
         area.setFrameShape(QFrame.NoFrame)
@@ -679,12 +734,10 @@ class ScanPage(Page):
 
     def _select(self, item: ScanItem):
         self.selected = item.key
-        for i in range(self.rows.count()):
-            w = self.rows.itemAt(i).widget()
-            if isinstance(w, FolderRow):
-                w.setProperty("selected", w.item.key == item.key)
-                w.style().unpolish(w)
-                w.style().polish(w)
+        for w in self._cards:
+            w.setProperty("selected", w.item.key == item.key)
+            w.style().unpolish(w)
+            w.style().polish(w)
         self.inspector.show_item(item)
 
     def _activate(self, item: ScanItem):
@@ -719,12 +772,27 @@ class ScanPage(Page):
     def rebuild(self):
         clear_layout(self.rows)
         items, small = self._filtered()
+        grid = self.mode.value() == "grid"
+        self.list_head.setVisible(not grid)
+        self.list_rule.setVisible(not grid)
+        self.rows.setContentsMargins(*((6, 8, 8, 6) if grid else (0, 6, 4, 6)))
+        largest = max((i.size for i in items), default=0)
+        self._cards = []
         for it in items:
             measured = it.key in self.state.measured or not self.state.scanning
-            row = FolderRow(it, measured, it.key == self.selected, self.state.growth.get(it.key, 0))
-            row.clicked.connect(self._select)
-            row.activated.connect(self._activate)
-            self.rows.addWidget(row)
+            grew = self.state.growth.get(it.key, 0)
+            card = (FolderTile(it, measured, it.key == self.selected, grew, largest) if grid
+                    else FolderRow(it, measured, it.key == self.selected, grew))
+            card.clicked.connect(self._select)
+            card.activated.connect(self._activate)
+            self._cards.append(card)
+        if grid and self._cards:
+            tiles = TileGrid(220, 10)
+            tiles.set_tiles(self._cards)
+            self.rows.addWidget(tiles)
+        else:
+            for card in self._cards:
+                self.rows.addWidget(card)
         if not items:
             if self.state.scanning:
                 self.rows.addWidget(EmptyState("search", "Scanning", "Looking for large folders on this PC."))

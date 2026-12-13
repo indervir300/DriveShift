@@ -21,8 +21,8 @@ from .icons import IconLabel
 from .pages import Page
 from .state import AppState
 from .treemap import HUES, Treemap
-from .widgets import (Callout, Card, CategoryIcon, ElidedLabel, EmptyState, SearchField, Segmented, Spinner, StatusText, button,
-                      clear_layout, divider, hbox, label, vbox)
+from .widgets import (Callout, Card, CategoryIcon, ElidedLabel, EmptyState, SearchField, Segmented, Spinner, StatusText,
+                      TileGrid, ViewToggle, button, clear_layout, divider, hbox, label, vbox)
 
 
 def _scroll(widget: QWidget) -> QScrollArea:
@@ -108,6 +108,36 @@ class GameRow(QPushButton):
         super().keyPressEvent(event)
 
 
+class GameTile(QPushButton):
+    """Grid-view card for a game: cover art banner, name, launcher, and install / hidden-data sizes."""
+
+    def __init__(self, g: games.Game, selected: bool, measured: bool):
+        super().__init__()
+        self.game = g
+        self.setObjectName("GameTile")
+        self.setProperty("selected", selected)
+        self.setAccessibleName(f"{g.name}, {g.launcher}")
+        self.setAccessibleDescription("Show storage details")
+        self.setToolTip(f"{g.name}\n{g.install_path}")
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFixedHeight(196)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(8, 8, 8, 10)
+        lay.setSpacing(4)
+        lay.addWidget(GameArtwork(g, banner=True))
+        lay.addSpacing(4)
+        lay.addWidget(ElidedLabel(g.name, "strong", Qt.ElideRight))
+        text, st = game_status(g)
+        lay.addWidget(ElidedLabel(f"{g.launcher}  ·  {text}", "caption", Qt.ElideRight))
+        size = label(human_size(g.size or g.reported_size) if (measured or g.reported_size) else "—", "size")
+        data = label(f"+{human_size(g.data_size)} data" if measured and g.data else "", "caption")
+        lay.addLayout(hbox(size, None, data))
+        for child in self.findChildren(QWidget):
+            child.setAttribute(Qt.WA_TransparentForMouseEvents)
+
+    keyPressEvent = GameRow.keyPressEvent
+
+
 def game_status(g: games.Game) -> tuple[str, str]:
     if g.is_link:
         return f"Moved to {os.path.splitdrive(g.link_target)[0]}", "ok"
@@ -138,8 +168,11 @@ class GamesPage(Page):
         card = Card((6, 6, 6, 6), 0)
         self.search = SearchField("Search games or launchers")
         self.search.setAccessibleName("Search games or launchers")
-        card.add(hbox(self.search, margins=(8, 8, 8, 8)))
-        head = QHBoxLayout()
+        self.mode = ViewToggle(state.settings, "games")
+        self.mode.changed.connect(lambda _m: self.rebuild())
+        card.add(hbox(self.search, self.mode, margins=(8, 8, 8, 8)))
+        self.list_head = QWidget()
+        head = QHBoxLayout(self.list_head)
         head.setContentsMargins(88, 6, 16, 8)
         head.setSpacing(8)
         head.addWidget(label("GAME", "th"), 1)
@@ -148,8 +181,9 @@ class GamesPage(Page):
             h.setFixedWidth(64)
             h.setAlignment(Qt.AlignRight)
             head.addWidget(h)
-        card.add(head)
-        card.add(divider())
+        card.add(self.list_head)
+        self.list_rule = card.add(divider())
+        self._cards: list[QWidget] = []
         holder, self.rows = _list_holder()
         self.game_list = _scroll(holder)
         card.add(self.game_list, 1)
@@ -218,8 +252,12 @@ class GamesPage(Page):
     def rebuild(self):
         res = self.state.games
         focused = self.focusWidget()
-        focused_key = focused.game.key if isinstance(focused, GameRow) else None
+        focused_key = focused.game.key if isinstance(focused, (GameRow, GameTile)) else None
         clear_layout(self.rows)
+        self._cards = []
+        grid = self.mode.value() == "grid"
+        self.list_head.setVisible(not grid)
+        self.list_rule.setVisible(not grid)
         if res is None:
             self.rows.addWidget(EmptyState("search", "Looking for games", "Reading Steam, Epic, GOG, Ubisoft, EA, "
                                            "Battle.net, Riot, Rockstar and Xbox libraries."))
@@ -233,10 +271,18 @@ class GamesPage(Page):
         if not query:
             self.selected = sel.key if sel else None
         for g in matches:
-            r = GameRow(g, g is sel, g.key in self.measured)
+            r = (GameTile if grid else GameRow)(g, g is sel, g.key in self.measured)
             r.clicked.connect(lambda checked=False, game=g: self._select(game))
-            self.rows.addWidget(r)
-            if g.key == focused_key:
+            self._cards.append(r)
+        if grid and self._cards:
+            tiles = TileGrid(190, 10)
+            tiles.set_tiles(self._cards)
+            self.rows.addWidget(tiles)
+        else:
+            for r in self._cards:
+                self.rows.addWidget(r)
+        for r in self._cards:
+            if r.game.key == focused_key:
                 r.setFocus(Qt.OtherFocusReason)
         if not gl:
             self.rows.addWidget(EmptyState("cat-game-dev", "No games found",
@@ -286,12 +332,10 @@ class GamesPage(Page):
         self._inspect(g)
 
     def _mark(self):
-        for i in range(self.rows.count()):
-            w = self.rows.itemAt(i).widget()
-            if isinstance(w, GameRow):
-                w.setProperty("selected", w.game.key == self.selected)
-                w.style().unpolish(w)
-                w.style().polish(w)
+        for w in self._cards:
+            w.setProperty("selected", w.game.key == self.selected)
+            w.style().unpolish(w)
+            w.style().polish(w)
 
     def _inspect(self, g: games.Game | None):
         key = g.key if g else None
