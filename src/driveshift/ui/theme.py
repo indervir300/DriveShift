@@ -115,7 +115,9 @@ QLabel[role="caption"] {{ color: {p.text3}; font-size: 12px; }}
 QLabel[role="secondary"] {{ color: {p.text2}; }}
 QLabel[role="value"] {{ font-size: 26px; font-weight: 600; }}
 QLabel[role="title2"] {{ font-size: 16px; font-weight: 600; }}
-QLabel[role="herohead"] {{ font-size: 14px; font-weight: 600; }}
+QLabel[role="pillhead"] {{ font-size: 13px; font-weight: 600; background: transparent; }}
+QLabel[role="pillcap"] {{ color: {p.text2}; font-size: 12px; background: transparent; }}
+QLabel[role="pillval"] {{ font-size: 12px; font-weight: 600; background: transparent; }}
 QLabel[role="size"] {{ font-size: 13px; font-weight: 600; }}
 QLabel[role="strong"] {{ font-weight: 600; }}
 QLabel[role="th"] {{ color: {p.text3}; font-size: 11px; font-weight: 600; }}
@@ -128,8 +130,6 @@ QFrame#HeroCard {{ border: 1px solid {p.border}; border-radius: 12px;
                                 stop:1 {p.surface}); }}
 QFrame#HeroCard QLabel {{ background: transparent; }}
 QFrame#StatChip {{ background: {p.hover}; border: 1px solid {p.border}; border-radius: 10px; }}
-QFrame#HeroStat {{ background: transparent; border: none; border-left: 1px solid {p.border}; border-radius: 0; }}
-QFrame#HeroStat QLabel {{ background: transparent; border: none; }}
 QFrame#StatChip QLabel {{ background: transparent; }}
 QFrame#SettingRow {{ background: transparent; border: none; }}
 QFrame#Divider {{ background: {p.border}; border: none; max-height: 1px; min-height: 1px; }}

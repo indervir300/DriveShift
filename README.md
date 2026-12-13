@@ -256,7 +256,7 @@ DriveShift/
 │  │  ├─ state.py           AppState: shared results, signals, actions
 │  │  ├─ workers.py         QThread workers (scan, analyze, games, generic function) and JobController
 │  │  ├─ overview.py        Overview dashboard (ring gauge, sparkline, status tiles, quick actions)
-│  │  ├─ design.py          shared design blocks: PageHero summary strip, RingGauge, Sparkline, tiles, tinted badges
+│  │  ├─ design.py          shared design blocks: PageHero summary pills, FlowLayout, RingGauge, Sparkline, tiles, tinted badges
 │  │  ├─ pages.py           Page base class + Large folders, Moved folders, Clean up, History, Settings, About
 │  │  ├─ pages2.py          Games, Windows & apps, the Space map view
 │  │  ├─ pages3.py          Security (watchdog), Privacy
@@ -426,10 +426,11 @@ the fields. To try an entry without editing the built-in file, drop it into
    SVG there if you need a new one. The page then also appears in the Ctrl+K palette.
 4. If the page needs custom styling, add it to `theme.stylesheet()` using the palette tokens (`p.surface`,
    `p.accent`, …). Do not hard-code colours, so dark and light themes both work.
-5. Open the page with a `PageHero` from `ui/design.py`, as every other page does: a slim strip with an icon (or a
-   small ring), a headline, a one-line detail and inline figures split by dividers. For example,
+5. Open the page with a `PageHero` from `ui/design.py`, as every other page does: a row of rounded pills under
+   the title that wraps when it runs out of room. The lead pill holds the verdict in the state colour (its tooltip
+   holds the detail); each figure gets a pill of its own. For example,
    `hero.set_text("<b>12 GB</b> found", "detail", "warn")` then
-   `hero.set_chips([("drive", "On C:", "8 GB", "warn"), ...])`. The figures wrap below the text on narrow windows.
+   `hero.set_chips([("drive", "On C:", "8 GB", "warn"), ...])`.
 
 `run_tool` is enough for a one-shot background function. For long scans with progress, add a dedicated worker
 and signals to `AppState`, as `start_analysis` does.

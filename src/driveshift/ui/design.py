@@ -6,13 +6,13 @@ from __future__ import annotations
 import re
 import time
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QBoxLayout, QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLayout, QVBoxLayout, QWidget
 
 from . import theme
 from .icons import IconLabel
-from .widgets import ElidedLabel, clear_layout, hbox, label, vbox
+from .widgets import ElidedLabel, hbox, vbox
 
 
 def _tint(color: str, alpha: int) -> str:
@@ -198,83 +198,150 @@ def action_tile(icon_name: str, title: str, sub: str) -> _Clickable:
 
 
 # ------------------------------------------------------------------ page hero
+class FlowLayout(QLayout):
+    """Lays widgets out left to right and wraps them onto the next line when the row is full."""
+
+    def __init__(self, parent=None, spacing: int = 8):
+        super().__init__(parent)
+        self._items: list = []
+        self._gap = spacing
+        self.setContentsMargins(0, 0, 0, 0)
+
+    def addItem(self, item) -> None:  # noqa: N802
+        self._items.append(item)
+
+    def count(self) -> int:
+        return len(self._items)
+
+    def itemAt(self, i):  # noqa: N802
+        return self._items[i] if 0 <= i < len(self._items) else None
+
+    def takeAt(self, i):  # noqa: N802
+        return self._items.pop(i) if 0 <= i < len(self._items) else None
+
+    def expandingDirections(self):  # noqa: N802
+        return Qt.Orientations(0)
+
+    def hasHeightForWidth(self) -> bool:  # noqa: N802
+        return True
+
+    def heightForWidth(self, width: int) -> int:  # noqa: N802
+        return self._place(QRect(0, 0, width, 0), apply=False)
+
+    def setGeometry(self, rect) -> None:  # noqa: N802
+        super().setGeometry(rect)
+        self._place(rect, apply=True)
+
+    def sizeHint(self):  # noqa: N802
+        return self.minimumSize()
+
+    def minimumSize(self):  # noqa: N802
+        size = QSize()
+        for item in self._items:
+            size = size.expandedTo(item.minimumSize())
+        return size
+
+    def _place(self, rect, apply: bool) -> int:
+        x, y, line = rect.x(), rect.y(), 0
+        for item in self._items:
+            if item.widget() is not None and item.widget().isHidden():
+                continue
+            hint = item.sizeHint()
+            if x > rect.x() and x + hint.width() > rect.right() + 1:
+                x, y, line = rect.x(), y + line + self._gap, 0
+            if apply:
+                item.setGeometry(QRect(QPoint(x, y), hint))
+            x += hint.width() + self._gap
+            line = max(line, hint.height())
+        return y + line - rect.y()
+
+
 def chip(icon_name: str, caption: str, value: str, state: str = "muted", tip: str = "") -> QFrame:
-    """One inline figure of a page hero: a small tinted icon, a caption and a value, with a divider on its left."""
+    """One figure of a page summary: a rounded pill with an icon, a caption and the value."""
+    p = theme.current()
+    color = theme.state_color(state) if state != "muted" else p.text2
     box = QFrame()
-    box.setObjectName("HeroStat")
+    box.setObjectName("Pill")
+    tinted = state in ("warn", "danger")
+    box.setStyleSheet(f"QFrame#Pill {{ background: {_tint(color, 30) if tinted else p.hover}; "
+                      f"border: 1px solid {_tint(color, 90) if tinted else p.border}; border-radius: 15px; }}")
+    box.setFixedHeight(30)
     lay = QHBoxLayout(box)
-    lay.setContentsMargins(14, 0, 4, 0)
-    lay.setSpacing(8)
-    color = theme.state_color(state) if state != "muted" else theme.current().text2
-    lay.addWidget(IconLabel(icon_name, color, 16), 0, Qt.AlignVCenter)
-    v = ElidedLabel(value, "size", Qt.ElideRight)
-    if state in ("warn", "danger"):
-        v.setStyleSheet(f"color: {color};")
-    lay.addLayout(vbox(ElidedLabel(caption, "caption", Qt.ElideRight), v, spacing=0), 1)
+    lay.setContentsMargins(10, 0, 12, 0)
+    lay.setSpacing(7)
+    lay.addWidget(IconLabel(icon_name, color, 14))
+    cap = QLabel(caption)
+    cap.setProperty("role", "pillcap")
+    val = QLabel(value)
+    val.setProperty("role", "pillval")
+    if tinted:
+        val.setStyleSheet(f"color: {color};")
+    lay.addWidget(cap)
+    lay.addWidget(val)
     box.setToolTip(tip or f"{caption}: {value}")
     return box
 
 
-class PageHero(QFrame):
-    """Slim summary strip at the top of a page: an icon badge (or a small ring), a one-line verdict with a
-    one-line detail, and inline figures split by dividers. The figures sit beside the text when the strip is
-    wide enough and wrap below it otherwise. ``compact`` lowers the width needed to keep them beside the text."""
+class _Pie(QWidget):
+    """A small donut for the lead pill: the share in *color* over the track."""
 
-    CHIP_W = 165     # width one figure needs beside the text
-    TEXT_W = 300     # width the headline needs beside the figures
+    def __init__(self, size: int = 16):
+        super().__init__()
+        self.setFixedSize(size, size)
+        self.share, self.color = 0.0, theme.current().accent
+
+    def paintEvent(self, _):
+        qp = QPainter(self)
+        qp.setRenderHint(QPainter.Antialiasing)
+        pen = QPen(QColor(theme.current().track), 3)
+        qp.setPen(pen)
+        r = QRectF(2, 2, self.width() - 4, self.height() - 4)
+        qp.drawEllipse(r)
+        if self.share > 0:
+            pen.setColor(QColor(self.color))
+            pen.setCapStyle(Qt.FlatCap)
+            qp.setPen(pen)
+            qp.drawArc(r, 90 * 16, -int(self.share * 360 * 16))
+
+
+class PageHero(QWidget):
+    """The summary under a page's title: a row of rounded pills that wraps when it runs out of room.
+    The lead pill holds the page's verdict, tinted with its state colour; the detail sits in its tooltip.
+    Each figure gets a pill of its own. ``compact`` is accepted for older callers and changes nothing."""
 
     def __init__(self, icon_name: str, compact: bool = False, ring: bool = False, parent=None):
         super().__init__(parent)
-        self.setObjectName("HeroCard")
         self.icon_name = icon_name
-        self.compact = compact
-        top = QHBoxLayout(self)
-        top.setContentsMargins(12, 9, 14, 9)
-        top.setSpacing(12)
-        self.badge_holder = QHBoxLayout()
-        top.addLayout(self.badge_holder)
-        self.ring = RingGauge(40) if ring else None
-        if self.ring:
-            self.badge_holder.addWidget(self.ring, 0, Qt.AlignVCenter)
+        self.state = "info"
+        self.flow = FlowLayout(self, spacing=8)
+        self.lead = QFrame()
+        self.lead.setObjectName("LeadPill")
+        self.lead.setFixedHeight(30)
+        lay = QHBoxLayout(self.lead)
+        lay.setContentsMargins(10, 0, 14, 0)
+        lay.setSpacing(8)
+        self.pie = _Pie() if ring else None
+        self.icon = IconLabel(icon_name, theme.current().accent_text, 15)
+        lay.addWidget(self.pie or self.icon)
+        if self.pie:
+            self.icon.hide()
         self.headline = QLabel()
-        self.headline.setProperty("role", "herohead")
+        self.headline.setProperty("role", "pillhead")
         self.headline.setTextFormat(Qt.RichText)
-        self.detail = ElidedLabel("", "caption", Qt.ElideRight)
-        self.text = vbox(self.headline, self.detail, spacing=1)
-        self.chips = QHBoxLayout()
-        self.chips.setSpacing(6)
-        self.main = QBoxLayout(QBoxLayout.LeftToRight)
-        self.main.setSpacing(10)
-        self.main.addLayout(self.text, 1)
-        self.main.addLayout(self.chips, 2)
-        top.addLayout(self.main, 1)
+        lay.addWidget(self.headline)
+        self.detail = self.lead          # tooltips set on .detail land on the lead pill
+        self.flow.addWidget(self.lead)
+        self.chips: list[QWidget] = []
         self.set_state("info")
 
-    def _arrange(self) -> None:
-        n = self.chips.count()
-        need = (self.TEXT_W - (60 if self.compact else 0)) + n * self.CHIP_W + 60
-        side = n == 0 or self.width() >= need
-        direction = QBoxLayout.LeftToRight if side else QBoxLayout.TopToBottom
-        if n:   # a figure that starts its own row needs no divider
-            first = self.chips.itemAt(0).widget()
-            first.setStyleSheet("" if side else "QFrame#HeroStat { border-left: none; }")
-            first.layout().setContentsMargins(14 if side else 0, 0, 4, 0)
-        if self.main.direction() != direction:
-            self.main.setDirection(direction)
-            self.main.setSpacing(10 if side else 8)
-            self.main.setStretch(0, 1 if side else 0)
-            self.main.setStretch(1, 2 if side else 0)
-
-    def resizeEvent(self, e) -> None:
-        super().resizeEvent(e)
-        self._arrange()
-
     def set_state(self, state: str, icon_name: str | None = None) -> None:
-        if self.ring:
-            return
-        clear_layout(self.badge_holder)
-        color = theme.state_color(state) if state != "muted" else theme.current().text2
-        self.badge_holder.addWidget(badge_icon(icon_name or self.icon_name, color, 34), 0, Qt.AlignVCenter)
+        self.state = state
+        p = theme.current()
+        color = theme.state_color(state) if state != "muted" else p.text2
+        if not self.pie:
+            self.icon.set(icon_name or self.icon_name, color)
+        self.lead.setStyleSheet(f"QFrame#LeadPill {{ background: {_tint(color, 34)}; border: 1px solid "
+                                f"{_tint(color, 110)}; border-radius: 15px; }}")
 
     def set_text(self, headline: str, detail: str = "", state: str | None = None) -> None:
         self.headline.setText(headline)
@@ -299,19 +366,19 @@ class PageHero(QFrame):
 
     def _detail(self, text: str) -> None:
         plain = " ".join(re.sub(r"<[^>]+>", " ", text or "").replace("&nbsp;", " ").split())
-        self.detail.setText(plain)
-        self.detail.setToolTip(plain)
-        self.detail.setVisible(bool(plain))
+        self.lead.setToolTip(plain)
 
     def set_ring(self, share: float, text: str, caption: str, color: str) -> None:
-        # the strip's ring is too small for a figure: the headline carries it, the ring shows the share
-        if self.ring:
-            self.ring.set(share, "", "", color)
-            self.ring.setToolTip(f"{text} {caption}".strip())
+        if self.pie:
+            self.pie.share, self.pie.color = max(0.0, min(1.0, share)), color
+            self.pie.update()
 
     def set_chips(self, chips: list[tuple]) -> None:
         """chips: (icon, caption, value[, state[, tooltip]])"""
-        clear_layout(self.chips)
-        for c in chips:
-            self.chips.addWidget(chip(*c), 1)
-        self._arrange()
+        for w in self.chips:
+            self.flow.removeWidget(w)
+            w.deleteLater()
+        self.chips = [chip(*c) for c in chips]
+        for w in self.chips:
+            self.flow.addWidget(w)
+        self.updateGeometry()
