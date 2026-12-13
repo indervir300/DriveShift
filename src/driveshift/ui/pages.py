@@ -492,38 +492,49 @@ class FolderTile(QFrame):
     clicked = Signal(object)
     activated = Signal(object)
 
-    def __init__(self, item: ScanItem, measured: bool, selected: bool, grew: int = 0, largest: int = 0):
+    def __init__(self, item: ScanItem, measured: bool, selected: bool, grew: int = 0, largest: int = 0,
+                 total: int = 0, category: str = ""):
         super().__init__()
         self.item = item
         self.setObjectName("Tile")
         self.setProperty("selected", selected)
         self.setCursor(Qt.PointingHandCursor)
-        self.setFixedHeight(168)
-        self.setToolTip(item.path)
+        self.setFixedHeight(156)
+        self.setToolTip(f"{item.name}\n{item.path}\nDouble-click to move or restore")
         pal = theme.current()
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(14, 14, 14, 12)
-        lay.setSpacing(6)
-        text, st = item_status(item)
-        lay.addLayout(hbox(CategoryIcon(item.entry.category if item.entry else "", 36), None, StatusText(text, st),
-                           spacing=8))
-        lay.addSpacing(2)
-        lay.addWidget(ElidedLabel(item.name, "strong", Qt.ElideRight))
-        lay.addWidget(ElidedLabel(item.path, "caption"))
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(4)
+        # header: icon, name, category
+        head = hbox(CategoryIcon(item.entry.category if item.entry else "", 40), spacing=12)
+        names = vbox(ElidedLabel(item.name, "strong", Qt.ElideRight),
+                     ElidedLabel(category or "Custom folder", "caption", Qt.ElideRight), spacing=1)
+        head.addLayout(names, 1)
+        lay.addLayout(head)
         lay.addStretch(1)
-        size_row = hbox(label(human_size(item.size) if measured else "—", "value" if measured else "caption"), None,
-                        spacing=6)
+        # size and growth
+        size_row = hbox(label(human_size(item.size) if measured else "Measuring…", "metric" if measured else "caption"),
+                        None, spacing=6)
         if grew and measured:
-            g = label(("+" if grew > 0 else "−") + human_size(abs(grew)), "caption")
+            g = label(("▲ " if grew > 0 else "▼ ") + human_size(abs(grew)), "caption")
             g.setToolTip("Change since the scan about a day ago")
             if grew >= 100 * 1024 * 1024:
                 g.setStyleSheet(f"color: {pal.warning};")
             size_row.addWidget(g, 0, Qt.AlignBottom)
         lay.addLayout(size_row)
-        bar = StorageBar(6)
+        text, st = item_status(item)
         color = {"info": pal.accent, "ok": pal.success, "danger": pal.danger}.get(st, other_used_color())
+        bar = StorageBar(6)
         bar.set_segments([(item.size if measured else 0, color)], max(largest, 1))
+        lay.addSpacing(2)
         lay.addWidget(bar)
+        lay.addSpacing(2)
+        foot = hbox(StatusText(text, st), None, spacing=6)
+        if measured and total:
+            share = label(f"{item.size * 100 / total:.0f}% of listed", "caption")
+            share.setToolTip("Share of the total size of the folders listed")
+            foot.addWidget(share)
+        lay.addLayout(foot)
         for child in self.findChildren(QWidget):
             child.setAttribute(Qt.WA_TransparentForMouseEvents)
 
@@ -775,19 +786,27 @@ class ScanPage(Page):
         grid = self.mode.value() == "grid"
         self.list_head.setVisible(not grid)
         self.list_rule.setVisible(not grid)
-        self.rows.setContentsMargins(*((6, 8, 8, 6) if grid else (0, 6, 4, 6)))
+        # in grid view the cards stand on the page: no card-inside-a-card
+        self.list_card.setProperty("flat", grid)
+        self.list_card.style().unpolish(self.list_card)
+        self.list_card.style().polish(self.list_card)
+        self.list_card.lay.setContentsMargins(*((0, 0, 0, 0) if grid else (6, 6, 6, 6)))
+        self.rows.setContentsMargins(*((0, 0, 8, 0) if grid else (0, 6, 4, 6)))
         largest = max((i.size for i in items), default=0)
+        total = sum(i.size for i in items)
+        cats = self.state.catalog.categories
         self._cards = []
         for it in items:
             measured = it.key in self.state.measured or not self.state.scanning
             grew = self.state.growth.get(it.key, 0)
-            card = (FolderTile(it, measured, it.key == self.selected, grew, largest) if grid
+            category = cats.get(it.entry.category, it.entry.category) if it.entry else ""
+            card = (FolderTile(it, measured, it.key == self.selected, grew, largest, total, category) if grid
                     else FolderRow(it, measured, it.key == self.selected, grew))
             card.clicked.connect(self._select)
             card.activated.connect(self._activate)
             self._cards.append(card)
         if grid and self._cards:
-            tiles = TileGrid(220, 10)
+            tiles = TileGrid(250, 12)
             tiles.set_tiles(self._cards)
             self.rows.addWidget(tiles)
         else:

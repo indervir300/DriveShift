@@ -1,25 +1,29 @@
-"""Pages: Watchdog (what watches, talks or starts by itself) and Privacy (activity traces, data sharing)."""
+"""Pages: Watchdog (what watches, talks or starts by itself) and Privacy (activity traces, data sharing).
+
+Both pages are split into tabs (only the open tab is laid out, so neither page becomes one endless scroll) and
+every tab can be shown as a list or as a grid of cards. See ``sections.py``.
+"""
 
 from __future__ import annotations
 
 import os
 import time
 
-from PySide6.QtCore import QRect, Qt, QTimer
-from PySide6.QtGui import QGuiApplication, QPainter, QPixmap
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QMessageBox,
-                               QTableWidgetItem, QVBoxLayout, QWidget)
+                               QTableWidgetItem, QVBoxLayout)
 
 from ..core import observations, privacy, privacy_tools, watchdog
 from ..core.fsutil import human_size
 from ..core.winapi import is_admin, open_in_explorer, open_uri
 from . import theme
 from .file_icon import read_file_icon
-from .icons import IconLabel, pixmap
+from .icons import IconLabel
 from .pages import Page, make_table
+from .sections import Entry, Section, TabSet, badge
 from .state import AppState
-from .widgets import (Callout, Card, ElidedLabel, EmptyState, SearchField, Segmented, Spinner, StatusText, button, clear_layout,
-                      divider, hbox, label, vbox)
+from .widgets import Callout, Card, ElidedLabel, SearchField, Segmented, StatusText, button, hbox, label
 from .winstyle import apply_title_bar
 
 LEVEL_TEXT = {watchdog.DANGER: ("Needs attention", "danger"), watchdog.WARN: ("Worth a look", "warn"),
@@ -65,7 +69,7 @@ def _open(uri: str) -> None:
         pass
 
 
-def _icon_btn(icon_name: str, tip: str, fn) -> QWidget:
+def _icon_btn(icon_name: str, tip: str, fn):
     b = button("", icon_name, "ghost", icon_only=True, tooltip=tip)
     b.setFixedSize(26, 26)
     b.clicked.connect(fn)
@@ -76,117 +80,15 @@ def _reveal(path: str):
     return lambda: open_in_explorer(path if os.path.isdir(path) else os.path.dirname(path))
 
 
-def _reasons(reasons) -> QWidget | None:
-    if not reasons:
-        return None
-    w = QWidget()
-    lay = QVBoxLayout(w)
-    lay.setContentsMargins(0, 2, 0, 0)
-    lay.setSpacing(2)
-    seen = set()
-    for lvl, text in reasons:
-        if text in seen:
-            continue
-        seen.add(text)
-        lay.addLayout(hbox(IconLabel("alert" if lvl in (watchdog.WARN, watchdog.DANGER) else "info",
-                                     theme.state_color({"danger": "danger", "warn": "warn"}.get(lvl, "muted")), 12),
-                           label(text, "caption", wrap=True), spacing=6))
-    return w
-
-
-class _Section:
-    """Heading + card with rows separated by dividers."""
-
-    def __init__(self, body: QVBoxLayout, title: str, subtitle: str = "", side: QWidget | None = None):
-        head = hbox(label(title, "section"), None, spacing=8)
-        if side is not None:
-            head.addWidget(side)
-        body.addLayout(head)
-        if subtitle:
-            body.addWidget(label(subtitle, "secondary", wrap=True))
-        self.card = Card((0, 4, 0, 4), 0)
-        body.addWidget(self.card)
-        self.n = 0
-
-    def clear(self):
-        clear_layout(self.card.lay)
-        self.n = 0
-
-    def add(self, w):
-        if self.n:
-            self.card.add(divider())
-        self.card.add(w)
-        self.n += 1
-
-    def message(self, text: str, icon_name: str = "check-circle", state: str = "ok"):
-        self.add(hbox(IconLabel(icon_name, theme.state_color(state), 16), label(text, "secondary", wrap=True), None,
-                      margins=(20, 14, 20, 14), spacing=10))
-
-
-class _AppIcon(QFrame):
-    def __init__(self, path: str, fallback: str):
-        super().__init__()
-        self.path = path
-        self.fallback = fallback
-        self.setFixedSize(32, 32)
-        pal = theme.current()
-        self.setStyleSheet(f"background: {pal.hover}; border: 1px solid {pal.border}; border-radius: 7px;")
-
-    def paintEvent(self, event):
-        super().paintEvent(event)
-        art = read_file_icon(self.path, fixed_drive_only=True) if self.path else None
-        if art is not None and not art.isNull():
-            icon, edge = QPixmap.fromImage(art), 22
-        else:
-            icon, edge = pixmap(self.fallback, theme.current().text2, 16, self.devicePixelRatioF()), 16
-        inset = (self.width() - edge) // 2
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.SmoothPixmapTransform)
-        painter.drawPixmap(QRect(inset, inset, edge, edge), icon)
-
-
-def _row(icon_name: str, title: str, sub: str, right: list, reasons=None, icon_color: str | None = None,
-         title_extra: QWidget | None = None, *, app_path: str | None = None) -> QFrame:
-    row = QFrame()
-    row.setObjectName("Row")
-    lay = QHBoxLayout(row)
-    lay.setContentsMargins(20, 11, 16, 11)
-    lay.setSpacing(12)
-    glyph = (IconLabel(icon_name, icon_color or theme.current().text2, 18) if app_path is None
-             else _AppIcon(app_path, icon_name))
-    lay.addWidget(glyph, 0, Qt.AlignTop)
-    col = vbox(spacing=2)
-    t = hbox(label(title, "strong", wrap=app_path is not None), spacing=8)
-    if title_extra is not None:
-        t.addWidget(title_extra)
-    t.addStretch(1)
-    col.addLayout(t)
-    if sub:
-        col.addWidget(ElidedLabel(sub, "caption"))
-    r = _reasons(reasons)
-    if r:
-        col.addWidget(r)
-    lay.addLayout(col, 1)
-    for w in right:
-        if isinstance(w, QWidget):
-            lay.addWidget(w, 0, Qt.AlignVCenter)
-        else:
-            lay.addLayout(w)
-    return row
-
-
-def _badge(text: str, state: str) -> QWidget:
-    pal = theme.current()
-    color = theme.state_color(state)
-    lab = label(text)
-    lab.setStyleSheet(f"color: {color}; border: 1px solid {theme.rgba(color, 0.45)}; background: "
-                      f"{theme.rgba(color, 0.10)}; border-radius: 4px; padding: 1px 6px; font-size: 11px; "
-                      f"font-weight: 600;")
-    _ = pal
-    return lab
+def _level_badge(level):
+    return badge(*LEVEL_TEXT[level]) if level in (watchdog.WARN, watchdog.DANGER) else None
 
 
 # ================================================================== Watchdog
+WATCHDOG_TABS = [("sensors", "Sensors"), ("network", "Online"), ("startup", "Startup"), ("remote", "Remote"),
+                 ("extensions", "Extensions"), ("protection", "Protection"), ("changes", "Changes")]
+
+
 class WatchdogPage(Page):
     def __init__(self, state: AppState):
         super().__init__(state, "Watchdog", "What on this PC uses your camera and microphone, talks to the internet, "
@@ -208,32 +110,39 @@ class WatchdogPage(Page):
         self.m_online = self._metric(row, "Programs online")
         self.body.addLayout(row)
 
-        alerts = QCheckBox("Tray alerts for Watchdog changes")
-        alerts.setChecked(bool(state.settings.extra.get("watchdog_alerts")))
-        alerts.toggled.connect(self._set_alerts)
-        self.watchdog_delta = _Section(self.body, "Changes since the previous scan", "", alerts)
-
         self.search = SearchField("Search apps, startup entries or extensions")
         self.search.setAccessibleName("Search Watchdog findings")
-        self.body.addWidget(self.search)
+        self.search.setFixedWidth(320)
         self._search_timer = QTimer(self, singleShot=True, interval=160)
         self.search.textChanged.connect(lambda _: self._search_timer.start())
         self._search_timer.timeout.connect(self._render_report)
 
-        self.s_sensors = _Section(self.body, "Camera, microphone, location and screen",
-                                  "Windows logs every app that uses these. Apps that are using one right now are "
-                                  "listed first.")
-        self.s_net = _Section(self.body, "Programs talking to the internet",
-                              "Live connections right now, and programs that accept connections from the network.")
+        self.tabs = TabSet(self.body, state.settings, "watchdog", WATCHDOG_TABS, extra=self.search)
+        self.tabs.mode_changed.connect(lambda _m: self._render_report())
+        m, t = self.tabs.mode, self.tabs.layout
+        self.s_sensors = Section(t("sensors"), "Camera, microphone, location and screen",
+                                 "Windows logs every app that uses these. Apps that are using one right now are "
+                                 "listed first.", mode=m, min_tile=280)
+        self.s_net = Section(t("network"), "Programs talking to the internet",
+                             "Live connections right now, and programs that accept connections from the network.",
+                             mode=m)
         self.auto_filter = Segmented([("review", "Needs review"), ("third", "Not Microsoft"), ("all", "All")])
         self.auto_filter.changed.connect(lambda _: self._render_autoruns())
-        self.s_auto = _Section(self.body, "Starts automatically", "Startup programs, scheduled tasks, services and "
-                               "the places malware hides to survive a restart.", self.auto_filter)
-        self.s_tools = _Section(self.body, "Remote access and monitoring software",
-                                "Programs that let someone see or control this PC, or record keystrokes and screens.")
-        self.s_ext = _Section(self.body, "Browser extensions", "Extensions see what you do in the browser. Broad "
-                              "access is normal for some (password managers, ad blockers) but worth knowing.")
-        self.s_checks = _Section(self.body, "Network and protection")
+        self.s_auto = Section(t("startup"), "Starts automatically", "Startup programs, scheduled tasks, services and "
+                              "the places malware hides to survive a restart.", self.auto_filter, mode=m)
+        self.s_tools = Section(t("remote"), "Remote access and monitoring software",
+                               "Programs that let someone see or control this PC, or record keystrokes and screens.",
+                               mode=m)
+        self.s_ext = Section(t("extensions"), "Browser extensions", "Extensions see what you do in the browser. Broad "
+                             "access is normal for some (password managers, ad blockers) but worth knowing.", mode=m)
+        self.s_checks = Section(t("protection"), "Network and protection",
+                                "Hosts file, proxy, Remote Desktop, Defender status and exclusions.", mode=m)
+        alerts = QCheckBox("Tray alerts for Watchdog changes")
+        alerts.setChecked(bool(state.settings.extra.get("watchdog_alerts")))
+        alerts.toggled.connect(self._set_alerts)
+        self.watchdog_delta = Section(t("changes"), "Changes since the previous scan",
+                                      "New startup entries, extensions and sensor use compared with the last scan.",
+                                      alerts, mode=m)
         self.body.addStretch(1)
         self.listen(state.watchdog_step, self._step)
         self.listen(state.watchdog_done, self._done)
@@ -318,19 +227,6 @@ class WatchdogPage(Page):
         read_file_icon.cache_clear()
         self._busy(False)
         self.passport_btn.setEnabled(bool(observations.observed_apps(r)))
-        self.watchdog_delta.clear()
-        changes = self.state.watchdog_changes
-        if changes is None:
-            self.watchdog_delta.message("The Watchdog snapshot could not be saved.", "info", "info")
-        elif changes.previous is None:
-            self.watchdog_delta.message("Baseline saved. Scan again to compare changes.", "info", "info")
-        else:
-            items = (*changes.sensors, *changes.added)
-            self.watchdog_delta.message(f"{len(items)} changes observed since {_when(changes.previous)}.", "info", "info")
-            for item in items[:15]:
-                self.watchdog_delta.add(_row("history", item, "", []))
-            if len(items) > 15:
-                self.watchdog_delta.message(f"{len(items) - 15} more changes recorded.", "info", "info")
         c = r.counts()
         in_use = [u for s in r.sensors for u in s.uses if u.in_use]
         online = [n for n in r.network if n.remotes]
@@ -366,14 +262,15 @@ class WatchdogPage(Page):
         self._render_tools(r)
         self._render_ext(r)
         self._render_checks(r)
+        self._render_changes()
 
     def _matches(self, *fields: str) -> bool:
         query = self.search.text().strip().casefold()
         return not query or query in " ".join(fields).casefold()
 
-    def _empty(self, section: _Section, text: str):
+    def _empty(self, section: Section, text: str):
         if self.search.text().strip():
-            section.message("No matches in this section.", "search", "muted")
+            section.message("No matches in this tab.", "search", "muted")
         else:
             section.message(text)
 
@@ -381,7 +278,8 @@ class WatchdogPage(Page):
     def _render_sensors(self, r):
         s = self.s_sensors
         s.clear()
-        any_rows = False
+        grid = self.tabs.mode() == "grid"
+        apps = 0
         for st in r.sensors:
             seen, uses = set(), []
             for u in st.uses:                      # one row per app, newest first (in-use sorts first)
@@ -391,7 +289,21 @@ class WatchdogPage(Page):
                     uses.append((name, u))
             if not uses:
                 continue
-            any_rows = True
+            apps += len(uses)
+            settings_btn = button("Settings", "external", "ghost")
+            settings_btn.clicked.connect(lambda _=False, u=SENSOR_URI.get(st.sensor, "ms-settings:privacy"): _open(u))
+            live = [name for name, u in uses if u.in_use]
+            if grid:
+                # one card per sensor: who used it, most recent first
+                lines = [f"{name}  ·  {'in use now' if u.in_use else _ago(u.last_start)}" for name, u in uses[:4]]
+                if len(uses) > 4:
+                    lines.append(f"+ {len(uses) - 4} more")
+                s.entry(Entry(SENSOR_ICON.get(st.sensor, "eye"), st.label, f"{len(uses)} app(s) used it",
+                              "\n".join(lines), [settings_btn], icon_color=theme.current().text,
+                              badge=badge("IN USE NOW", "danger") if live else None,
+                              status=("Allowed", "info") if st.allowed else ("Blocked", "muted"),
+                              value=str(len(uses)), value_tip="Apps that used it"))
+                continue
             head = QFrame()
             hl = QHBoxLayout(head)
             hl.setContentsMargins(20, 12, 16, 6)
@@ -401,9 +313,7 @@ class WatchdogPage(Page):
             hl.addWidget(StatusText("Allowed" if st.allowed else "Blocked", "info" if st.allowed else "muted"))
             hl.addStretch(1)
             hl.addWidget(label(f"{len(uses)} app(s) used it", "caption"))
-            b = button("Settings", "external", "ghost")
-            b.clicked.connect(lambda _=False, u=SENSOR_URI.get(st.sensor, "ms-settings:privacy"): _open(u))
-            hl.addWidget(b)
+            hl.addWidget(settings_btn)
             s.add(head)
             for name, u in uses[:6]:
                 dur = ""
@@ -414,17 +324,17 @@ class WatchdogPage(Page):
                 right = [label(_when(u.last_start), "caption")]
                 if not u.packaged and os.path.exists(u.path):
                     right.append(_icon_btn("external", "Show in File Explorer", _reveal(u.path)))
-                extra = _badge("IN USE NOW", "danger") if u.in_use else None
                 sub = f"{when}  ·  {u.path}" + ("" if u.exists else "  ·  no longer installed")
-                row = _row("monitor", name, sub, right, title_extra=extra, app_path="" if u.packaged else u.path)
-                row.layout().setContentsMargins(46, 6, 16, 6)
-                s.card.add(row)
+                s.attach(Entry("monitor", name, sub, right=right, indent=26,
+                               badge=badge("IN USE NOW", "danger") if u.in_use else None,
+                               app_path="" if u.packaged else u.path))
             if len(uses) > 6:
-                more = label(f"      + {len(uses) - 6} more in Windows Settings", "caption")
-                more.setContentsMargins(46, 0, 0, 8)
+                more = label(f"+ {len(uses) - 6} more in Windows Settings", "caption")
+                more.setContentsMargins(72, 0, 0, 8)
                 s.card.add(more)
-        if not any_rows:
+        if not apps:
             self._empty(s, "No app has used the camera, microphone, location or screen capture.")
+        self.tabs.set_count("sensors", apps)
 
     # ----------------------------------------------------------- network
     def _render_net(self, r):
@@ -437,6 +347,7 @@ class WatchdogPage(Page):
                 names.extend((n.facts.desc, n.facts.signer))
             if (n.remotes or n.level != watchdog.OK) and self._matches(*names):
                 items.append(n)
+        self.tabs.set_count("network", len(items))
         if not items:
             self._empty(s, "No program has an internet connection right now.")
             return
@@ -447,21 +358,20 @@ class WatchdogPage(Page):
             parts = [n.name + (f"  ·  PID {n.pid}" if n.pid else "")]
             if who:
                 parts.append(who)
-            if n.remotes:
-                parts.append(f"{len(n.remotes)} internet connection(s)")
             if n.exposed_ports:
                 parts.append("listening on " + ", ".join(map(str, n.exposed_ports[:5])))
-            conns = label(f"{len(n.remotes)}", "size")
-            conns.setToolTip("\n".join(f"{a}:{p}" for a, p in n.remotes[:30]) or "No internet connections")
-            right = [conns]
+            right = []
             if n.path:
                 right.append(_icon_btn("external", "Show in File Explorer", _reveal(n.path)))
             right.append(_icon_btn("copy", "Copy remote addresses", lambda _=False, n=n: QGuiApplication.clipboard()
                                    .setText("\n".join(f"{a}:{p}" for a, p in n.remotes))))
-            extra = _badge(LEVEL_TEXT[n.level][0], LEVEL_TEXT[n.level][1]) if n.level in (watchdog.WARN,
-                                                                                          watchdog.DANGER) else None
-            s.add(_row("globe", title, "  ·  ".join(parts), right,
-                       [x for x in n.reasons if x[0] != watchdog.OK], title_extra=extra, app_path=n.path))
+            s.entry(Entry("globe", title, "  ·  ".join(parts), right=right,
+                          reasons=[x for x in n.reasons if x[0] != watchdog.OK], badge=_level_badge(n.level),
+                          app_path=n.path, value=f"{len(n.remotes)}",
+                          value_tip="Internet connections:\n" + ("\n".join(f"{a}:{p}" for a, p in n.remotes[:30])
+                                                                  or "none")))
+        if len(items) > 40:
+            s.footer(label(f"{len(items) - 40} more not shown. Search to narrow the list.", "caption"))
 
     # ----------------------------------------------------------- autoruns
     def _render_autoruns(self):
@@ -478,14 +388,13 @@ class WatchdogPage(Page):
         elif mode == "third":
             items = [a for a in items if not a.microsoft and not a.extra.get("microsoft_path")]
         items = sorted(items, key=lambda a: (watchdog.RANK[a.level], not a.enabled, a.kind, a.name.lower()))
+        self.tabs.set_count("startup", len(items))
         if not items:
             self._empty(s, "Nothing here needs review." if mode == "review" else "No entries.")
         for a in items[:150]:
             pub = a.publisher or ("Microsoft" if a.extra.get("microsoft_path") else "Unknown publisher")
             sub = f"{KIND_TEXT.get(a.kind, a.kind)}  ·  {pub}  ·  {a.command}"
             right = []
-            if not a.enabled:
-                right.append(StatusText("Disabled", "muted"))
             if a.kind in ("run", "startup") and a.extra.get("approved"):
                 t = button("Enable" if not a.enabled else "Disable")
                 t.setToolTip("Same switch as Task Manager > Startup apps. Reversible.")
@@ -495,12 +404,11 @@ class WatchdogPage(Page):
                 right.append(_icon_btn("external", "Show in File Explorer", _reveal(a.exe)))
             right.append(_icon_btn("copy", "Copy command", lambda _=False, a=a: QGuiApplication.clipboard()
                                    .setText(a.command)))
-            extra = _badge(LEVEL_TEXT[a.level][0], LEVEL_TEXT[a.level][1]) if a.level in (watchdog.WARN,
-                                                                                          watchdog.DANGER) else None
             name = a.name if a.kind != "task" else a.extra.get("task", a.name)
-            s.add(_row("power", name, sub, right, a.reasons, title_extra=extra, app_path=a.exe))
+            s.entry(Entry("power", name, sub, right=right, reasons=a.reasons, badge=_level_badge(a.level),
+                          app_path=a.exe, status=None if a.enabled else ("Disabled", "muted")))
         if len(items) > 150:
-            s.message(f"{len(items) - 150} more not shown.", "info", "info")
+            s.footer(label(f"{len(items) - 150} more not shown. Search to narrow the list.", "caption"))
 
     def _toggle(self, a: watchdog.Autorun):
         if watchdog.startup_switch_needs_admin(a) and not is_admin():
@@ -516,11 +424,12 @@ class WatchdogPage(Page):
         self._render_autoruns()
         self.window().show_toast(f"{'Enabled' if a.enabled else 'Disabled'} {a.name} at startup", "ok")
 
-    # ----------------------------------------------------------- tools / ext / checks
+    # ----------------------------------------------------------- tools / ext / checks / changes
     def _render_tools(self, r):
         s = self.s_tools
         s.clear()
         tools = [t for t in r.tools if self._matches(t.name, *t.running, *t.installed)]
+        self.tabs.set_count("remote", len(tools))
         if not tools:
             self._empty(s, "No remote-access, keylogging or employee-monitoring software found.")
             return
@@ -541,25 +450,23 @@ class WatchdogPage(Page):
                 reasons.append((watchdog.INFO, "Someone with its ID and password can connect to this PC."))
             path = next((p for p in t.running if os.path.isabs(p)), "")
             right = [_icon_btn("external", "Show in File Explorer", _reveal(path))] if path else []
-            s.add(_row("eye", t.name, "  ·  ".join(bits), right, reasons,
-                       title_extra=_badge(LEVEL_TEXT[t.level][0], LEVEL_TEXT[t.level][1]), app_path=path))
+            s.entry(Entry("eye", t.name, "  ·  ".join(bits), right=right, reasons=reasons,
+                          badge=badge(*LEVEL_TEXT[t.level]), app_path=path))
 
     def _render_ext(self, r):
         s = self.s_ext
         s.clear()
         extensions = [e for e in r.extensions if self._matches(e.name, e.browser, e.profile, e.id)]
+        self.tabs.set_count("extensions", len(extensions))
         if not extensions:
             self._empty(s, "No browser extensions found.")
             return
         for e in extensions:
             bits = [f"{e.browser} · {e.profile}", f"v{e.version}"]
-            if not e.enabled:
-                bits.append("disabled")
-            extra = _badge(LEVEL_TEXT[e.level][0], LEVEL_TEXT[e.level][1]) if e.enabled and e.level in (
-                watchdog.WARN, watchdog.DANGER) else None
             right = [_icon_btn("external", "Open the extension's folder", _reveal(e.path))]
-            s.add(_row("puzzle", e.name, "  ·  ".join(bits), right, e.reasons if e.enabled else [], title_extra=extra,
-                       app_path=""))
+            s.entry(Entry("puzzle", e.name, "  ·  ".join(bits), right=right, reasons=e.reasons if e.enabled else [],
+                          badge=_level_badge(e.level) if e.enabled else None, app_path="",
+                          status=None if e.enabled else ("Disabled", "muted")))
 
     def _render_checks(self, r):
         s = self.s_checks
@@ -567,6 +474,7 @@ class WatchdogPage(Page):
         icon = {watchdog.OK: "check-circle", watchdog.INFO: "info", watchdog.WARN: "alert", watchdog.DANGER: "x-circle"}
         state = {watchdog.OK: "ok", watchdog.INFO: "info", watchdog.WARN: "warn", watchdog.DANGER: "danger"}
         checks = [c for c in r.checks if self._matches(c.title, c.detail)]
+        self.tabs.set_count("protection", sum(1 for c in checks if c.level in (watchdog.WARN, watchdog.DANGER)))
         if not checks:
             self._empty(s, "No network or protection checks available.")
         for c in checks:
@@ -575,7 +483,28 @@ class WatchdogPage(Page):
                 b = button("Open", "external", "ghost")
                 b.clicked.connect(lambda _=False, a=c.action: _open(a))
                 right.append(b)
-            s.add(_row(icon[c.level], c.title, c.detail, right, icon_color=theme.state_color(state[c.level])))
+            s.entry(Entry(icon[c.level], c.title, desc=c.detail, right=right,
+                          icon_color=theme.state_color(state[c.level]), badge=_level_badge(c.level)))
+
+    def _render_changes(self):
+        s = self.watchdog_delta
+        s.clear()
+        changes = self.state.watchdog_changes
+        if changes is None:
+            s.message("The Watchdog snapshot could not be saved.", "info", "info")
+            self.tabs.set_count("changes", None)
+            return
+        if changes.previous is None:
+            s.message("Baseline saved. Scan again to compare changes.", "info", "info")
+            self.tabs.set_count("changes", None)
+            return
+        items = [i for i in (*changes.sensors, *changes.added) if self._matches(i)]
+        self.tabs.set_count("changes", len(items))
+        s.message(f"{len(items)} change(s) observed since {_when(changes.previous)}.", "info", "info")
+        for item in items[:30]:
+            s.entry(Entry("history", item))
+        if len(items) > 30:
+            s.footer(label(f"{len(items) - 30} more changes recorded.", "caption"))
 
 
 # ================================================================== Privacy
@@ -594,7 +523,6 @@ class EntriesDialog(QDialog):
         cols = ["Item", "Details", "When", "Count"]
         tab = make_table(cols, [1])
         tab.setRowCount(len(t.entries))
-        from PySide6.QtWidgets import QTableWidgetItem
         for i, e in enumerate(t.entries):
             for j, v in enumerate((e.text, e.detail, _when(e.when), str(e.count) if e.count else "")):
                 it = QTableWidgetItem(v)
@@ -610,6 +538,10 @@ class EntriesDialog(QDialog):
         apply_title_bar(self, caption=theme.current().base)
 
 
+PRIVACY_TABS = [("traces", "Activity traces"), ("sharing", "Data sharing"), ("tools", "Profiles & secrets"),
+                ("backups", "Backups")]
+
+
 class PrivacyPage(Page):
     def __init__(self, state: AppState):
         super().__init__(state, "Privacy", "The traces Windows keeps about what you do, and the switches that share "
@@ -619,10 +551,15 @@ class PrivacyPage(Page):
         self.actions.addWidget(self.refresh_btn)
         self.status = Callout("Reading traces...", "info", "fingerprint")
         self.body.addWidget(self.status)
-        self.s_traces = _Section(self.body, "Activity traces", "Clearing keeps a backup: registry traces are exported "
-                                 "to a .reg file and file traces are moved, so every clear can be undone below.")
-        self.s_settings = _Section(self.body, "Data sharing", "Per-user switches can be turned off here and restored "
-                                   "later. Machine-wide ones open the matching Windows Settings page.")
+        self.tabs = TabSet(self.body, state.settings, "privacy", PRIVACY_TABS)
+        self.tabs.mode_changed.connect(lambda _m: self._rerender())
+        m, t = self.tabs.mode, self.tabs.layout
+        self.s_traces = Section(t("traces"), "Activity traces", "Clearing keeps a backup: registry traces are exported "
+                                "to a .reg file and file traces are moved, so every clear can be undone from the "
+                                "Backups tab.", mode=m, min_tile=280)
+        self.s_settings = Section(t("sharing"), "Data sharing", "Per-user switches can be turned off here and restored "
+                                  "later. Machine-wide ones open the matching Windows Settings page.", mode=m,
+                                  min_tile=280)
         profile = QComboBox()
         profile.addItems(list(privacy_tools.PROFILES))
         profile.setAccessibleName("Privacy profile")
@@ -630,16 +567,19 @@ class PrivacyPage(Page):
         preview.clicked.connect(lambda: self._preview_profile(profile.currentText()))
         self.restore_profile = button("Restore profile settings", "undo", "ghost")
         self.restore_profile.clicked.connect(self._restore_profile)
-        self.s_profiles = _Section(self.body, "Privacy profiles", "Review the affected per-user settings before applying.")
+        self.s_profiles = Section(t("tools"), "Privacy profiles", "Turn off a group of per-user settings at once. "
+                                  "You review the list before anything changes, and it can be restored.", mode=m)
         self.s_profiles.add(hbox(profile, preview, self.restore_profile, None, margins=(16, 8, 16, 8)))
         self.restore_profile.setEnabled(privacy_tools.has_profile_backup())
         self.secret_scan = button("Choose folder", "search")
         self.secret_scan.clicked.connect(self._secret_scan)
-        self.s_secrets = _Section(self.body, "Local secret check", "Scan configuration files in a folder you choose. "
-                                  "Results show paths and possible secret types.", self.secret_scan)
+        self.s_secrets = Section(t("tools"), "Local secret check", "Scan configuration files in a folder you choose. "
+                                 "Results show paths and possible secret types, never the values.", self.secret_scan,
+                                 mode=m)
         bf = button("Open folder", "external", "ghost")
         bf.clicked.connect(lambda: open_in_explorer(privacy.backup_dir()))
-        self.s_backups = _Section(self.body, "Backups", "", bf)
+        self.s_backups = Section(t("backups"), "Backups", "Everything DriveShift cleared, ready to put back.", bf,
+                                 mode=m)
         self.body.addStretch(1)
         self.listen(state.privacy_done, self._done)
         self.listen(state.tool_changed, self._secret_changed)
@@ -661,10 +601,16 @@ class PrivacyPage(Page):
         on = [s for s in settings if s.state == "on"]
         self.status.set(f"Windows keeps <b>{records:,} records</b> of your activity in {places} places on this PC. "
                         f"{len(on)} data-sharing switch(es) are on.", "info", "fingerprint")
-        self._render_traces(traces)
-        self._render_settings(settings)
-        self._render_backups(backups)
+        self._rerender()
         self.restore_profile.setEnabled(privacy_tools.has_profile_backup())
+
+    def _rerender(self):
+        if self.state.privacy is not None:
+            traces, settings, backups = self.state.privacy
+            self._render_traces(traces)
+            self._render_settings(settings)
+            self._render_backups(backups)
+        self._secret_changed("secrets")
 
     def _preview_profile(self, name):
         affected = privacy_tools.profile_preview(name, privacy.settings())
@@ -717,20 +663,22 @@ class PrivacyPage(Page):
         hits, files = result
         self.s_secrets.message(f"{len(hits):,} possible findings in {files:,} files checked.", "info", "info")
         for path, kind in hits[:50]:
-            self.s_secrets.add(_row("lock", kind, path, []))
+            self.s_secrets.entry(Entry("lock", kind, path,
+                                       right=[_icon_btn("external", "Show in File Explorer", _reveal(path))]))
         if len(hits) > 50:
-            self.s_secrets.message("Showing the first 50 findings.", "info", "info")
+            self.s_secrets.footer(label("Showing the first 50 findings.", "caption"))
 
     def _render_traces(self, traces):
         s = self.s_traces
         s.clear()
+        self.tabs.set_count("traces", sum(1 for t in traces if t.count))
         for t in sorted(traces, key=lambda t: (t.empty, not t.clear)):
             stat = []
             if t.count:
                 stat.append(f"{t.count:,} entr{'y' if t.count == 1 else 'ies'}")
             if t.size:
                 stat.append(human_size(t.size))
-            right = [label("  ·  ".join(stat) or "Empty", "size" if stat else "caption")]
+            right = []
             if t.entries:
                 v = button("View")
                 v.clicked.connect(lambda _=False, t=t: EntriesDialog(self, t).exec())
@@ -743,11 +691,9 @@ class PrivacyPage(Page):
                 o = button("Settings", "external", "ghost")
                 o.clicked.connect(lambda _=False, u=t.setting: _open(u))
                 right.append(o)
-            sub = t.description + (f"  {t.note}" if t.note else "")
-            row = _row(t.icon, t.title, "", right)
-            col = row.layout().itemAt(1).layout()
-            col.addWidget(label(sub, "caption", wrap=True))
-            s.add(row)
+            s.entry(Entry(t.icon, t.title, "  ·  ".join(stat) or "Empty",
+                          t.description + (f"  {t.note}" if t.note else ""), right,
+                          value=f"{t.count:,}" if t.count else "", value_tip="Entries Windows keeps"))
 
     def _clear(self, t: privacy.Trace):
         how = {"registry": "The registry entries are exported to a .reg backup first, then removed.",
@@ -772,10 +718,9 @@ class PrivacyPage(Page):
     def _render_settings(self, settings):
         s = self.s_settings
         s.clear()
+        self.tabs.set_count("sharing", sum(1 for st in settings if st.state == "on"))
         for st in settings:
             right = []
-            state = {"on": ("On", "warn"), "off": ("Off", "ok")}.get(st.state, ("Unknown", "muted"))
-            right.append(StatusText(*state))
             if st.switchable and st.state == "on":
                 b = button("Turn off")
                 b.clicked.connect(lambda _=False, st=st: self._turn_off(st))
@@ -785,12 +730,9 @@ class PrivacyPage(Page):
                 r.setToolTip("Put back the value it had before DriveShift changed it")
                 r.clicked.connect(lambda _=False, st=st: self._restore(st))
                 right.append(r)
-            o = _icon_btn("external", "Open in Windows Settings", lambda _=False, u=st.uri: _open(u))
-            right.append(o)
-            sub = st.description + (f"  {st.machine}" if st.machine else "")
-            row = _row("lock", st.title, "", right)
-            row.layout().itemAt(1).layout().addWidget(label(sub, "caption", wrap=True))
-            s.add(row)
+            right.append(_icon_btn("external", "Open in Windows Settings", lambda _=False, u=st.uri: _open(u)))
+            s.entry(Entry("lock", st.title, "", st.description + (f"  {st.machine}" if st.machine else ""), right,
+                          status={"on": ("On", "warn"), "off": ("Off", "ok")}.get(st.state, ("Unknown", "muted"))))
 
     def _turn_off(self, st):
         try:
@@ -814,13 +756,14 @@ class PrivacyPage(Page):
         s = self.s_backups
         s.clear()
         items = [b for b in backups if b.kind in ("reg", "files")]
+        self.tabs.set_count("backups", len(items))
         if not items:
             s.message("No backups yet. Clearing a trace creates one here.", "info", "info")
             return
         for b in items[:30]:
             r = button("Restore", "undo")
             r.clicked.connect(lambda _=False, b=b: self._restore_backup(b))
-            s.add(_row("save", b.trace_id, f"{_when(b.when)}  ·  {b.path}", [r]))
+            s.entry(Entry("save", b.trace_id, f"{_when(b.when)}  ·  {b.path}", right=[r]))
 
     def _restore_backup(self, b):
         if QMessageBox.question(self, "Restore backup", f"Put back the '{b.trace_id}' entries saved on "

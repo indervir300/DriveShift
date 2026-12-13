@@ -19,6 +19,7 @@ from . import theme
 from .game_artwork import GameArtwork, clear_artwork_cache
 from .icons import IconLabel
 from .pages import Page
+from .sections import Entry, Section, TabSet
 from .state import AppState
 from .treemap import HUES, Treemap
 from .widgets import (Callout, Card, CategoryIcon, ElidedLabel, EmptyState, SearchField, Segmented, Spinner, StatusText,
@@ -713,6 +714,9 @@ SAFETY = {"safe": ("Safe to clean", "ok"), "caution": ("Use with care", "warn"),
                                                                                          "muted")}
 
 
+SYSTEM_TABS = [("hidden", "Hidden system space"), ("appdata", "Heavy app data")]
+
+
 class SystemPage(Page):
     def __init__(self, state: AppState):
         super().__init__(state, "System", "Space Windows keeps out of sight, and heavy app data no catalog knows "
@@ -722,15 +726,16 @@ class SystemPage(Page):
         self.actions.addWidget(self.refresh_btn)
         self.summary = Callout("Measuring hidden system space...", "info", "eye-off")
         self.body.addWidget(self.summary)
-        self.body.addWidget(label("Hidden system space", "section"))
-        self.card = Card((0, 4, 0, 4), 0)
-        self.body.addWidget(self.card)
-        self.body.addWidget(label("Heavy app data not in the catalog", "section"))
-        self.body.addWidget(label("Folders over 500 MB in AppData, LocalLow, ProgramData and your profile's hidden "
-                                  "dot-folders that DriveShift has no entry for. Check what owns one before moving it.",
-                                  "secondary", wrap=True))
-        self.hidden_card = Card((0, 4, 0, 4), 0)
-        self.body.addWidget(self.hidden_card)
+        self.tabs = TabSet(self.body, state.settings, "system", SYSTEM_TABS)
+        self.tabs.mode_changed.connect(lambda _m: self._render())
+        self.s_hidden = Section(self.tabs.layout("hidden"), "Hidden system space",
+                                "Recycle Bin, hibernation and page files, old Windows installs, crash dumps, update "
+                                "caches and more. Each one offers the gentlest way to reclaim it.",
+                                mode=self.tabs.mode, min_tile=280)
+        self.s_appdata = Section(self.tabs.layout("appdata"), "Heavy app data not in the catalog",
+                                 "Folders over 500 MB in AppData, LocalLow, ProgramData and your profile's hidden "
+                                 "dot-folders that DriveShift has no entry for. Check what owns one before moving it.",
+                                 mode=self.tabs.mode, min_tile=260)
         self.body.addStretch(1)
         self.show_empty = False
         self.listen(state.insights_done, self._got_insights)
@@ -747,10 +752,12 @@ class SystemPage(Page):
     def start(self):
         self.refresh_btn.setEnabled(False)
         self.state.start_insights()
+        if self.state.insights is None:
+            self.s_hidden.clear()
+            self.s_hidden.message("Measuring hidden system space...", "search", "info")
         if self.state.hidden is None:
-            clear_layout(self.hidden_card.lay)
-            self.hidden_card.add(hbox(Spinner(16), label("Measuring AppData and ProgramData...", "secondary"), None,
-                                      margins=(20, 14, 20, 14), spacing=12))
+            self.s_appdata.clear()
+            self.s_appdata.message("Measuring AppData and ProgramData...", "search", "info")
 
     def _got_insights(self, items):
         self.refresh_btn.setEnabled(True)
@@ -760,26 +767,23 @@ class SystemPage(Page):
         self._render_hidden()
 
     def _render(self):
-        items = self.state.insights or []
-        lay = self.card.lay
-        clear_layout(lay)
+        items = self.state.insights
+        if items is None:
+            return
+        s = self.s_hidden
+        s.clear()
         shown = [i for i in items if i.size or i.size is None]
         empty = [i for i in items if i not in shown]
-        for n, ins in enumerate(shown):
-            if n:
-                lay.addWidget(divider())
-            lay.addWidget(self._row(ins))
+        for ins in shown + (empty if self.show_empty else []):
+            s.entry(self._entry(ins))
         if empty:
-            lay.addWidget(divider())
             more = button(("Hide" if self.show_empty else "Show") + f" {len(empty)} item(s) with nothing to reclaim",
                           variant="link")
             more.clicked.connect(self._toggle_empty)
-            lay.addLayout(hbox(more, None, margins=(20, 8, 20, 8)))
-            if self.show_empty:
-                for ins in empty:
-                    lay.addWidget(divider())
-                    lay.addWidget(self._row(ins))
-        total = sum(i.size or 0 for i in items if i.action in (insights.CLEAN, insights.RECYCLE, insights.COMMAND))
+            s.footer(hbox(more, None))
+        reclaim = [i for i in items if i.action in (insights.CLEAN, insights.RECYCLE, insights.COMMAND) and i.size]
+        total = sum(i.size for i in reclaim)
+        self.tabs.set_count("hidden", len(reclaim))
         unread = sum(1 for i in items if i.size is None and i.unreadable)
         text = f"<b>{human_size(total)}</b> found in places Windows normally hides."
         if unread and not is_admin():
@@ -791,40 +795,21 @@ class SystemPage(Page):
         self.show_empty = not self.show_empty
         self._render()
 
-    def _row(self, ins: insights.Insight) -> QWidget:
-        p = theme.current()
-        row = QFrame()
-        lay = QHBoxLayout(row)
-        lay.setContentsMargins(20, 14, 20, 14)
-        lay.setSpacing(14)
-        lay.addWidget(IconLabel(ins.icon, p.text2, 18), 0, Qt.AlignTop)
-        text = vbox(label(ins.title, "strong"), label(ins.description, "caption", wrap=True), spacing=3)
-        lay.addLayout(text, 1)
+    def _entry(self, ins: insights.Insight) -> Entry:
         tag, st = SAFETY.get(ins.safety, ("", "muted"))
         if ins.action == insights.INFO:
             tag, st = "Keep", "muted"
-        s = StatusText(tag, st)
-        s.setFixedWidth(150)
-        lay.addWidget(s, 0, Qt.AlignVCenter)
-        size = label(human_size(ins.size) if ins.size is not None else ("Admin only" if ins.unreadable else "—"),
-                     "size" if ins.size is not None else "caption")
-        size.setFixedWidth(90)
-        size.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        lay.addWidget(size)
-        holder = QWidget()
-        holder.setFixedWidth(210)
-        hl = QHBoxLayout(holder)
-        hl.setContentsMargins(0, 0, 0, 0)
-        hl.addStretch(1)
+        right = []
         if ins.action != insights.INFO and ins.action_label:
             b = button(ins.action_label, "shield" if ins.admin and not is_admin() and ins.action != insights.OPEN
                        else None)
-            b.clicked.connect(lambda: self._act(ins))
+            b.clicked.connect(lambda _=False, ins=ins: self._act(ins))
             if ins.action in (insights.CLEAN, insights.RECYCLE) and not ins.size:
                 b.setEnabled(ins.size is None and ins.action == insights.CLEAN)
-            hl.addWidget(b)
-        lay.addWidget(holder)
-        return row
+            right.append(b)
+        value = human_size(ins.size) if ins.size is not None else ("Admin only" if ins.unreadable else "—")
+        return Entry(ins.icon, ins.title, desc=ins.description, right=right, status=(tag, st) if tag else None,
+                     value=value)
 
     def _act(self, ins: insights.Insight):
         if ins.action == insights.OPEN:
@@ -855,35 +840,22 @@ class SystemPage(Page):
             self.state.clean(items)
 
     def _render_hidden(self):
-        lay = self.hidden_card.lay
         items = self.state.hidden
         if items is None:
             return
-        clear_layout(lay)
+        s = self.s_appdata
+        s.clear()
+        self.tabs.set_count("appdata", len(items))
         if not items:
-            lay.addWidget(label("Nothing over 500 MB outside the catalog.", "secondary"))
-            lay.itemAt(0).widget().setContentsMargins(20, 14, 20, 14)
+            s.message("Nothing over 500 MB outside the catalog.")
             return
-        for n, d in enumerate(items[:25]):
-            if n:
-                lay.addWidget(divider())
-            row = QFrame()
-            row.setObjectName("Row")
-            rl = QHBoxLayout(row)
-            rl.setContentsMargins(20, 10, 20, 10)
-            rl.setSpacing(12)
-            rl.addWidget(IconLabel("folder", theme.current().text2, 18))
-            rl.addLayout(vbox(label(os.path.basename(d.path), "strong"),
-                              ElidedLabel(f"{d.where}  ·  {d.path}", "caption"), spacing=2), 1)
-            rl.addWidget(label(f"{d.files:,} files", "caption"))
-            sz = label(human_size(d.size), "size")
-            sz.setFixedWidth(80)
-            sz.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            rl.addWidget(sz)
-            rl.addWidget(_icon_btn("external", "Open in File Explorer", lambda _=False, p=d.path: open_in_explorer(p)))
-            mv = button("Move")
+        for d in items[:25]:
+            mv = button("Move", "move")
             mv.clicked.connect(lambda _=False, d=d: self.state.move(ScanItem(d.path, None, scanner.ON_SYSTEM,
                                                                               size=d.size)))
             mv.setEnabled(os.path.splitdrive(d.path)[0].upper() == system_drive())
-            rl.addWidget(mv)
-            lay.addWidget(row)
+            right = [_icon_btn("external", "Open in File Explorer", lambda _=False, p=d.path: open_in_explorer(p)), mv]
+            s.entry(Entry("folder", os.path.basename(d.path), f"{d.where}  ·  {d.path}", f"{d.files:,} files",
+                          right, value=human_size(d.size)))
+        if len(items) > 25:
+            s.footer(label(f"{len(items) - 25} more not shown.", "caption"))

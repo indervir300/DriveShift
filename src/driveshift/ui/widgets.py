@@ -405,6 +405,17 @@ class TileGrid(QWidget):
         self._cols = 0
         self._relayout()
 
+    def add_tile(self, tile: QWidget) -> None:
+        """Append one tile without re-placing the others."""
+        tile.setMinimumWidth(max(120, self.min_width - 40))
+        tile.setSizePolicy(QSizePolicy.Ignored, tile.sizePolicy().verticalPolicy())
+        self.tiles.append(tile)
+        if self._cols <= 0:
+            self._relayout()
+            return
+        i = len(self.tiles) - 1
+        self.grid.addWidget(tile, i // self._cols, i % self._cols)
+
     def _columns(self) -> int:
         sp = self.grid.horizontalSpacing()
         return max(1, (self.width() + sp) // (self.min_width + sp))

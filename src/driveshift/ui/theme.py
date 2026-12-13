@@ -213,10 +213,15 @@ QHeaderView::section {{
 QTableCornerButton::section {{ background: {p.surface}; border: none; }}
 
 /* ---- grid view cards ---- */
-QFrame#Tile {{ background: {p.base}; border: 1px solid {p.border}; border-radius: 10px; }}
-QFrame#Tile:hover {{ background: {p.hover}; border-color: {p.border_strong}; }}
-QFrame#Tile[selected="true"] {{ background: {p.active}; border-color: {p.accent}; }}
+QFrame#Card[flat="true"] {{ background: transparent; border: none; }}
+QFrame#Tile {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 10px; }}
+QFrame#Tile:hover {{ border-color: {p.border_strong}; background: {p.hover}; }}
+QFrame#Tile[selected="true"] {{ background: {p.active}; border: 1px solid {p.accent}; }}
 QFrame#Tile QLabel {{ background: transparent; }}
+QFrame#InfoTile {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 10px; }}
+QFrame#InfoTile:hover {{ border-color: {p.border_strong}; }}
+QFrame#InfoTile QLabel {{ background: transparent; }}
+QLabel[role="metric"] {{ font-size: 20px; font-weight: 600; }}
 QPushButton#GameTile {{ background: {p.base}; border: 1px solid {p.border}; border-radius: 10px; text-align: left;
     padding: 0; min-height: 196px; max-height: 196px; }}
 QPushButton#GameTile:hover {{ background: {p.hover}; border-color: {p.border_strong}; }}
