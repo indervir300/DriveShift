@@ -126,6 +126,8 @@ QFrame#HeroCard {{ border: 1px solid {p.border}; border-radius: 14px;
     background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {_rgba(p.accent, 0.13)}, stop:0.55 {p.surface},
                                 stop:1 {p.surface}); }}
 QFrame#HeroCard QLabel {{ background: transparent; }}
+QFrame#StatChip {{ background: {p.hover}; border: 1px solid {p.border}; border-radius: 10px; }}
+QFrame#StatChip QLabel {{ background: transparent; }}
 QFrame#Divider {{ background: {p.border}; border: none; max-height: 1px; min-height: 1px; }}
 QFrame#Row {{ background: transparent; border: none; border-radius: 6px; }}
 QFrame#Row:hover {{ background: {p.hover}; }}

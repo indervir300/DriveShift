@@ -1,5 +1,5 @@
 """Overview: the system drive at a glance, how much space can be freed and where, the state of every other area
-(security, firewall, health, privacy, moved folders), quick actions, growth between scans and recent activity.
+(security, firewall, health, privacy, moved folders), quick actions, and which folders grew between saved scans.
 
 Everything here is read from AppState; the page never starts a slow scan by itself except through a quick action.
 """
@@ -13,7 +13,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QComboBox, QFrame, QHBoxLayout, QMessageBox, QVBoxLayout, QWidget
 
-from ..core import firewall, history, insights, scanner, snapshots, watchdog
+from ..core import firewall, insights, scanner, snapshots, watchdog
 from ..core.fsutil import human_size
 from ..core.scanner import ScanItem
 from ..core.winapi import list_drives, system_drive
@@ -21,7 +21,7 @@ from . import theme
 from .icons import IconLabel
 from .pages import Page, other_used_color
 from .state import AppState
-from .widgets import (Card, CategoryIcon, ElidedLabel, MiniRing, StorageBar, TileGrid, button, clear_layout, divider, hbox,
+from .widgets import (Card, CategoryIcon, ElidedLabel, MiniRing, Segmented, StorageBar, TileGrid, button, clear_layout, divider, hbox,
                       label, vbox)
 
 
@@ -195,10 +195,6 @@ def action_tile(icon_name: str, title: str, sub: str) -> _Clickable:
     return tile
 
 
-OP_TEXT = {"move": ("Moved", "move"), "restore": ("Moved back", "undo"), "repair": ("Repaired", "wrench"),
-           "clean": ("Cleaned", "trash"), "unlink": ("Unlinked", "unlink"), "recycle": ("Emptied", "trash")}
-
-
 # ------------------------------------------------------------------ page
 class DashboardPage(Page):
     def __init__(self, state: AppState):
@@ -291,25 +287,7 @@ class DashboardPage(Page):
         self.top_card.add(self.top_list)
         left.addWidget(self.top_card)
 
-        # growth
-        growth = Card((20, 16, 20, 16), 12)
-        growth.add(label("What filled my drive?", "section"))
-        self.growth_from = QComboBox()
-        self.growth_to = QComboBox()
-        for combo, name in ((self.growth_from, "Earlier scan"), (self.growth_to, "Later scan")):
-            combo.setMinimumWidth(180)
-            combo.setEnabled(False)
-            combo.setAccessibleName(name)
-        growth.add(hbox(vbox(label("Earlier scan", "label"), self.growth_from),
-                        vbox(label("Later scan", "label"), self.growth_to), None, spacing=12))
-        self.growth_rows = QVBoxLayout()
-        self.growth_rows.setSpacing(8)
-        growth.add(self.growth_rows)
-        left.addWidget(growth)
         left.addStretch(1)
-        self._growth_dates = ()
-        self.growth_from.currentIndexChanged.connect(self._show_growth)
-        self.growth_to.currentIndexChanged.connect(self._show_growth)
 
         # quick actions
         qa = Card((16, 16, 16, 16), 10)
@@ -341,16 +319,8 @@ class DashboardPage(Page):
         self.drive_card.add(self.drive_list)
         right.addWidget(self.drive_card)
 
-        # recent activity
-        self.recent_card = Card((0, 16, 0, 8), 0)
-        all_history = button("History", variant="link")
-        all_history.clicked.connect(lambda: state.navigate.emit("history"))
-        self.recent_card.add(hbox(label("Recent activity", "section"), None, all_history, margins=(20, 0, 20, 8)))
-        self.recent_list = QVBoxLayout()
-        self.recent_list.setSpacing(0)
-        self.recent_card.add(self.recent_list)
-        right.addWidget(self.recent_card)
         right.addStretch(1)
+        self._build_growth()
         self.body.addStretch(1)
 
         for sig, slot in ((state.items_changed, self.refresh), (state.scan_finished, self._refresh_growth),
@@ -379,7 +349,6 @@ class DashboardPage(Page):
 
     def on_show(self) -> None:
         self.greeting.setText(_greeting())
-        self._refresh_recent()
 
     def _after_op(self, _):
         self.refresh()
@@ -396,7 +365,6 @@ class DashboardPage(Page):
         self._refresh_free()
         self._refresh_top()
         self._refresh_drives()
-        self._refresh_recent()
 
     def _refresh_hero(self) -> None:
         p = theme.current()
@@ -616,34 +584,105 @@ class DashboardPage(Page):
                                                                   f"{human_size(d.total)}", "caption"), spacing=2),
                                            None, spacing=14))
 
-    def _refresh_recent(self) -> None:
-        clear_layout(self.recent_list)
-        try:
-            entries = [e for e in history.load() if e.op in OP_TEXT][-5:][::-1]
-        except OSError:
-            entries = []
-        if not entries:
-            self.recent_list.addWidget(label("Nothing yet. Moves and clean-ups show up here.", "secondary",
-                                             wrap=True))
-            self.recent_list.itemAt(0).widget().setContentsMargins(20, 4, 20, 8)
-            return
-        for e in entries:
-            verb, ic = OP_TEXT[e.op]
-            ok = e.status == "ok"
-            row = QFrame()
-            row.setObjectName("Row")
-            lay = QHBoxLayout(row)
-            lay.setContentsMargins(20, 8, 20, 8)
-            lay.setSpacing(10)
-            lay.addWidget(_badge_icon(ic, theme.state_color("ok" if ok else "danger"), 28))
-            name = os.path.basename(e.source.rstrip("\\/")) or e.source
-            lay.addLayout(vbox(ElidedLabel(f"{verb} {name}", "strong", Qt.ElideRight),
-                               ElidedLabel(e.when + (f"  ·  {human_size(e.bytes)}" if e.bytes else "") +
-                                           ("" if ok else f"  ·  {e.status}"), "caption", Qt.ElideRight),
-                               spacing=1), 1)
-            self.recent_list.addWidget(row)
-
     # ----------------------------------------------------------- growth
+    RANGES = [("day", "Last day", 86400), ("week", "Last week", 7 * 86400), ("all", "Since first scan", None),
+              ("custom", "Custom", None)]
+
+    def _build_growth(self) -> None:
+        card = Card((24, 20, 24, 20), 14)
+        self.body.addWidget(card)
+        self.growth_range = Segmented([(k, t) for k, t, _ in self.RANGES])
+        saved = (self.state.settings.extra.get("tabs") or {}).get("overview-growth", "day")
+        self.growth_range.set_value(saved)
+        self.growth_range.changed.connect(self._range_changed)
+        card.add(hbox(vbox(label("What filled my drive?", "section"),
+                           label("Folders that grew between two saved scans. DriveShift saves one scan per hour.",
+                                 "caption"), spacing=2), None, self.growth_range))
+        self.growth_from = QComboBox()
+        self.growth_to = QComboBox()
+        for combo, name in ((self.growth_from, "Earlier scan"), (self.growth_to, "Later scan")):
+            combo.setMinimumWidth(180)
+            combo.setAccessibleName(name)
+            combo.currentIndexChanged.connect(self._show_growth)
+        self.growth_custom = QWidget()
+        cl = QHBoxLayout(self.growth_custom)
+        cl.setContentsMargins(0, 0, 0, 0)
+        cl.setSpacing(12)
+        cl.addWidget(label("From", "label"))
+        cl.addWidget(self.growth_from)
+        cl.addWidget(label("to", "label"))
+        cl.addWidget(self.growth_to)
+        cl.addStretch(1)
+        card.add(self.growth_custom)
+        stats = QHBoxLayout()
+        stats.setSpacing(12)
+        self.g_period = self._growth_stat(stats, "clock", "Compared")
+        self.g_grew = self._growth_stat(stats, "trending-up", "Grew")
+        self.g_shrank = self._growth_stat(stats, "trending-down", "Shrank")
+        self.g_top = self._growth_stat(stats, "folder", "Biggest grower")
+        card.add(stats)
+        self.growth_rows = QVBoxLayout()
+        self.growth_rows.setSpacing(0)
+        card.add(self.growth_rows)
+        self.growth_more = button("", variant="link")
+        self.growth_more.clicked.connect(self._toggle_growth_all)
+        card.add(hbox(self.growth_more, None))
+        self.growth_all = False
+        self._growth_dates = ()
+
+    def _growth_stat(self, row: QHBoxLayout, icon_name: str, caption: str):
+        box = QFrame()
+        box.setObjectName("StatChip")
+        lay = QHBoxLayout(box)
+        lay.setContentsMargins(12, 10, 12, 10)
+        lay.setSpacing(10)
+        holder = QHBoxLayout()
+        lay.addLayout(holder)
+        value = ElidedLabel("—", "size", Qt.ElideRight)
+        sub = ElidedLabel(caption, "caption", Qt.ElideRight)
+        lay.addLayout(vbox(sub, value, spacing=1), 1)
+        row.addWidget(box, 1)
+        return holder, icon_name, value
+
+    def _set_stat(self, stat, value: str, state: str = "muted", tip: str = "") -> None:
+        holder, icon_name, v = stat
+        clear_layout(holder)
+        holder.addWidget(_badge_icon(icon_name, theme.state_color(state) if state != "muted"
+                                     else theme.current().text2, 30))
+        v.setText(value)
+        v.setToolTip(tip or value)
+
+    def _range_changed(self, key: str) -> None:
+        tabs = dict(self.state.settings.extra.get("tabs") or {})
+        tabs["overview-growth"] = key
+        self.state.settings.extra["tabs"] = tabs
+        try:
+            self.state.settings.save()
+        except OSError:
+            pass
+        self._apply_range()
+
+    def _apply_range(self) -> None:
+        key = self.growth_range.value()
+        self.growth_custom.setVisible(key == "custom")
+        snaps = self.state.snaps
+        if len(snaps) < 2 or key == "custom":
+            self._show_growth()
+            return
+        newest = len(snaps) - 1
+        span = dict((k, sec) for k, _, sec in self.RANGES)[key]
+        if span is None:
+            base = 0
+        else:
+            cutoff = snaps[-1]["t"] - span
+            older = [i for i, snap in enumerate(snaps[:-1]) if snap["t"] <= cutoff]
+            base = older[-1] if older else 0
+        for combo, index in ((self.growth_from, base), (self.growth_to, newest)):
+            combo.blockSignals(True)
+            combo.setCurrentIndex(index)
+            combo.blockSignals(False)
+        self._show_growth()
+
     def _refresh_growth(self, *_) -> None:
         dates = tuple(s["t"] for s in self.state.snaps)
         if dates != self._growth_dates:
@@ -657,49 +696,90 @@ class DashboardPage(Page):
                 if combo is self.growth_to and self._growth_dates and previous == self._growth_dates[-1]:
                     index = -1
                 combo.setCurrentIndex(index if index >= 0 else max(0, default))
-                combo.setEnabled(len(dates) >= 2)
                 combo.blockSignals(False)
             self._growth_dates = dates
-        self._show_growth()
+        self._apply_range()
         self._refresh_hero()
 
-    def _show_growth(self) -> None:
+    def _toggle_growth_all(self) -> None:
+        self.growth_all = not self.growth_all
+        self._show_growth()
+
+    def _show_growth(self, *_) -> None:
         clear_layout(self.growth_rows)
-        if len(self._growth_dates) < 2:
-            self.growth_rows.addWidget(label("Two saved scans are needed. DriveShift keeps one scan per hour.",
-                                             "secondary", wrap=True))
-            return
+        self.growth_more.hide()
+        snaps = self.state.snaps
         before, after = self.growth_from.currentIndex(), self.growth_to.currentIndex()
-        if before >= after:
-            self.growth_rows.addWidget(label("Choose a later date for the second scan.", "secondary"))
+        if len(snaps) < 2 or before < 0 or before >= after:
+            for stat in (self.g_period, self.g_grew, self.g_shrank, self.g_top):
+                self._set_stat(stat, "—")
+            text = ("Two saved scans are needed. DriveShift saves one scan per hour while it runs."
+                    if len(snaps) < 2 else "Choose a later date for the second scan.")
+            self.growth_rows.addWidget(label(text, "secondary", wrap=True))
             return
-        base, newest = self.state.snaps[before], self.state.snaps[after]
+        base, newest = snaps[before], snaps[after]
+        hours = (newest["t"] - base["t"]) / 3600
+        period = f"{hours:.0f} hours" if hours < 48 else f"{hours / 24:.0f} days"
+        self._set_stat(self.g_period, period, "info",
+                       f"{time.strftime('%d %b %H:%M', time.localtime(base['t']))} → "
+                       f"{time.strftime('%d %b %H:%M', time.localtime(newest['t']))}")
         changes = snapshots.growth(newest.get("sizes", {}), base)
         growing = sorted(((k, d) for k, d in changes.items() if d > 0), key=lambda row: -row[1])
+        shrinking = [d for d in changes.values() if d < 0]
+        grew_total = sum(d for _, d in growing)
+        self._set_stat(self.g_grew, f"+{human_size(grew_total)}" if growing else "Nothing",
+                       "warn" if growing else "ok", f"{len(growing)} folder(s) grew")
+        self._set_stat(self.g_shrank, f"−{human_size(-sum(shrinking))}" if shrinking else "Nothing",
+                       "ok" if shrinking else "muted", f"{len(shrinking)} folder(s) shrank")
+        if growing:
+            key = growing[0][0]
+            it = self.state.items.get(key)
+            self._set_stat(self.g_top, it.name if it else os.path.basename(key) or key, "warn", key)
+        else:
+            self._set_stat(self.g_top, "—")
         if not growing:
-            self.growth_rows.addWidget(label("No folder measured in both scans grew by at least 1 MB.",
+            self.growth_rows.addWidget(label("No folder measured in both scans grew by 1 MB or more.",
                                              "secondary", wrap=True))
             return
-        count = len(growing)
-        self.growth_rows.addWidget(label(f"{count:,} growing {'folder' if count == 1 else 'folders'} measured in "
-                                         "both scans", "caption"))
-        for key, delta in growing[:8]:
-            it = self.state.items.get(key)
-            path = it.path if it else key
-            details = vbox(ElidedLabel(it.name if it else os.path.basename(path) or path, "strong", Qt.ElideRight),
-                           ElidedLabel(path, "caption"), spacing=2)
-            open_btn = button("View" if it else "Analyze", "arrow-right", "ghost")
-            open_btn.clicked.connect(lambda _checked=False, p=path: self._open_growth_folder(p))
-            row = QHBoxLayout()
-            row.setSpacing(10)
-            row.addLayout(details, 1)
-            grew = label(f"▲ {human_size(delta)}", "size")
-            grew.setStyleSheet(f"color: {theme.current().warning};")
-            row.addWidget(grew)
-            row.addWidget(open_btn)
-            self.growth_rows.addLayout(row)
-        if len(growing) > 8:
-            self.growth_rows.addWidget(label("Showing the 8 folders that grew most.", "caption"))
+        limit = len(growing) if self.growth_all else 6
+        old_sizes = base.get("sizes", {})
+        for i, (key, delta) in enumerate(growing[:limit]):
+            if i:
+                self.growth_rows.addWidget(divider())
+            self.growth_rows.addWidget(self._growth_row(key, delta, grew_total, old_sizes.get(key, 0)))
+        if len(growing) > 6:
+            self.growth_more.setText("Show fewer" if self.growth_all else f"Show all {len(growing)} folders")
+            self.growth_more.show()
+
+    def _growth_row(self, key: str, delta: int, total: int, before: int) -> QWidget:
+        it = self.state.items.get(key)
+        path = it.path if it else key
+        row = QFrame()
+        row.setObjectName("Row")
+        lay = QHBoxLayout(row)
+        lay.setContentsMargins(8, 10, 8, 10)
+        lay.setSpacing(14)
+        lay.addWidget(CategoryIcon(it.entry.category if it and it.entry else ""))
+        lay.addLayout(vbox(ElidedLabel(it.name if it else os.path.basename(path) or path, "strong", Qt.ElideRight),
+                           ElidedLabel(path, "caption"), spacing=2), 3)
+        sizes = label(f"{human_size(before)}  →  {human_size(before + delta)}", "secondary")
+        sizes.setMinimumWidth(170)
+        sizes.setToolTip("Size in the earlier scan → size in the later scan")
+        lay.addWidget(sizes)
+        ring = MiniRing(40)
+        ring.setToolTip(f"{delta / max(total, 1):.0%} of all the growth in this period")
+        ring.set_share(delta / max(total, 1), theme.current().warning)
+        lay.addWidget(ring)
+        grew = label(f"▲ {human_size(delta)}", "size")
+        grew.setMinimumWidth(90)
+        grew.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        grew.setStyleSheet(f"color: {theme.current().warning};")
+        lay.addWidget(grew)
+        open_btn = button("View" if it else "Analyze", "arrow-right", "ghost")
+        open_btn.setFixedWidth(100)
+        open_btn.clicked.connect(lambda _checked=False, p=path: self._open_growth_folder(p))
+        lay.addWidget(open_btn)
+        return row
 
     def _open_growth_folder(self, path: str) -> None:
         if os.path.normcase(path) in self.state.items:
