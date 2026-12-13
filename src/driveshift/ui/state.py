@@ -45,6 +45,8 @@ TOOL_INFO = {
     "share-review": ("Reviewing files for safe sharing", "privacy"),
     "share-export": ("Exporting clean copies", "privacy"),
     "secrets": ("Scanning for secrets", "privacy"),
+    "firewall": ("Reading firewall rules", "watchdog"),
+    "firewall-change": ("Changing firewall rules", "watchdog"),
     "release": ("Checking for updates", "about"),
 }
 

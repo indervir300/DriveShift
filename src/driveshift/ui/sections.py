@@ -263,8 +263,9 @@ class Section:
         self._sync()
 
     def message(self, text: str, icon_name: str = "check-circle", state: str = "ok"):
-        self.add(hbox(IconLabel(icon_name, theme.state_color(state), 16), label(text, "secondary", wrap=True), None,
-                      margins=(20, 14, 20, 14), spacing=10))
+        row = hbox(IconLabel(icon_name, theme.state_color(state), 16), margins=(20, 14, 20, 14), spacing=10)
+        row.addWidget(label(text, "secondary", wrap=True), 1)
+        self.add(row)
 
 
 # ------------------------------------------------------------------ tabs
@@ -318,7 +319,7 @@ class TabSet(QObject):
 
     def set_count(self, key: str, n: int | None) -> None:
         text = self.labels[key] + (f"  {n}" if n else "")
-        self.bar.buttons[key].setText(text)
+        self.bar.buttons[key].setText(text.replace("&", "&&"))
 
     def select(self, key: str) -> None:
         """Switch tabs from code (for example a link from another page)."""

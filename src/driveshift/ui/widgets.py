@@ -291,10 +291,12 @@ class Segmented(QFrame):
         self.setStyleSheet(f"""
             QFrame#Segmented {{ background: {pal.hover}; border: 1px solid {pal.border}; border-radius: 7px; }}
             QFrame#Segmented QPushButton {{ background: transparent; border: 1px solid transparent; border-radius: 5px;
-                min-height: 24px; padding: 0 12px; color: {pal.text2}; font-weight: 500; }}
-            QFrame#Segmented QPushButton:hover {{ color: {pal.text}; }}
-            QFrame#Segmented QPushButton:checked {{ background: {pal.surface}; border-color: {pal.border_strong};
-                color: {pal.text}; }}
+                min-height: 26px; padding: 0 14px; color: {pal.text2}; font-weight: 500; }}
+            QFrame#Segmented QPushButton:hover {{ color: {pal.text}; background: {pal.surface}; }}
+            QFrame#Segmented QPushButton:checked {{ background: {pal.accent}; border-color: {pal.accent};
+                color: {pal.on_accent}; }}
+            QFrame#Segmented QPushButton:checked:hover {{ background: {pal.accent_hover}; }}
+            QFrame#Segmented QPushButton:focus {{ border-color: {pal.accent_text}; }}
         """)
         lay = QHBoxLayout(self)
         lay.setContentsMargins(2, 2, 2, 2)
@@ -302,7 +304,7 @@ class Segmented(QFrame):
         self.group = QButtonGroup(self)
         self.buttons: dict[str, QPushButton] = {}
         for key, text in options:
-            b = QPushButton(text)
+            b = QPushButton(text.replace("&", "&&"))   # a lone "&" would mark a shortcut key
             b.setCheckable(True)
             b.setCursor(Qt.PointingHandCursor)
             b.clicked.connect(lambda _=False, k=key: self.changed.emit(k))

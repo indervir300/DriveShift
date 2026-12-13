@@ -248,7 +248,7 @@ class MainWindow(QMainWindow):
     # ----------------------------------------------------------------- UI
     def _nav_button(self, key: str, text: str, icon_name: str) -> QPushButton:
         p = theme.current()
-        b = QPushButton(f"  {text}")
+        b = QPushButton("  " + text.replace("&", "&&"))   # a lone "&" would mark a shortcut key
         b.setObjectName("Nav")
         b.setAccessibleName(text)
         b.setToolTip(text)
@@ -403,7 +403,7 @@ class MainWindow(QMainWindow):
         if animate:
             for nav in getattr(self, "nav_buttons", {}).values():
                 text = nav.property("nav_label")
-                nav.setText("" if self.sidebar_collapsed else f"  {text}")
+                nav.setText("" if self.sidebar_collapsed else "  " + text.replace("&", "&&"))
                 nav.setToolTip(text)
             self.brand_name.setVisible(not self.sidebar_collapsed)
             self.brand_logo.setVisible(not self.sidebar_collapsed)
@@ -412,7 +412,7 @@ class MainWindow(QMainWindow):
         else:
             for nav in getattr(self, "nav_buttons", {}).values():
                 text = nav.property("nav_label")
-                nav.setText("" if self.sidebar_collapsed else f"  {text}")
+                nav.setText("" if self.sidebar_collapsed else "  " + text.replace("&", "&&"))
                 nav.setToolTip(text)
             self.brand_name.setVisible(not self.sidebar_collapsed)
             self.brand_logo.setVisible(not self.sidebar_collapsed)

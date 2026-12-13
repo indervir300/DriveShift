@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import os
+import time
 
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QInputDialog, QMessageBox
+from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QInputDialog, QMessageBox, QVBoxLayout,
+                               QWidget)
 
 from ..core import health, scanner, storage_tools
 from ..core.catalog import CatalogEntry
@@ -13,18 +16,24 @@ from ..core.fsutil import human_size
 from ..core.winapi import open_in_explorer
 from .inspection_page import InspectPanel
 from .pages import Page
-from .sections import TabSet
-from .widgets import (Card, ElidedLabel, StorageBar, button, clear_layout, divider, hbox, label)
+from .sections import Entry, Section, TabSet
+from .widgets import (Callout, Card, ElidedLabel, StorageBar, button, clear_layout, divider, hbox, label)
 from . import theme
 
 
-def _disk_text(disk: dict) -> str:
-    parts = [disk["label"], disk["health"]]
-    if disk.get("temperature") is not None:
-        parts.append(f"{disk['temperature']} °C")
-    if disk.get("wear") is not None:
-        parts.append(f"{disk['wear']}% wear")
-    return " · ".join(parts)
+def _rows(value) -> list[dict]:
+    """PowerShell returns a lone object instead of a one-item list; accept both."""
+    if isinstance(value, dict):
+        return [value]
+    return [v for v in value or [] if isinstance(v, dict)]
+
+
+def _disk_state(disk: dict) -> str:
+    health_text = str(disk.get("health") or "")
+    if health_text == "Healthy":
+        wear = disk.get("wear")
+        return "warn" if isinstance(wear, (int, float)) and wear >= 80 else "ok"
+    return "danger" if health_text == "Unhealthy" else "warn" if health_text else "muted"
 
 
 class _CardTabs(Page):
@@ -66,26 +75,211 @@ class HealthPage(_CardTabs):
     TABS = [("health", "Windows health"), ("budgets", "Folder limits")]
 
     def __init__(self, state):
-        super().__init__(state, "PC health", "Read-only checks of memory, battery, drives and PATH, plus size limits "
-                                             "for folders you want to keep an eye on.")
+        self._checked_at = None
+        super().__init__(state, "PC health", "Read-only checks of your drives, memory, battery, crashing programs and "
+                                             "command-line PATH, plus size limits for folders you want to watch.",
+                         {"health": lambda page: page._build_health()})
         self.listen(state.tools_requested, self._request)
 
     def _request(self, key):
         self.tabs.select(key)
 
     def on_show(self):
-        if self.tabs.current() == "budgets" and "budgets" not in self.state.tool_results:
+        current = self.tabs.current()
+        if current == "budgets" and "budgets" not in self.state.tool_results:
             self.state.check_budgets()
+        elif current == "health" and "health" not in self.state.tool_results \
+                and not self.state.tool_running("health") and "health" not in self.state.tool_errors:
+            self._run_checks()
+
+    def _tool_changed(self, key):
+        if key == "health":
+            if not self.state.tool_running("health") and "health" in self.state.tool_results:
+                self._checked_at = self._checked_at or time.localtime()
+            self._render_health()
+        else:
+            super()._tool_changed(key)
 
     def _show(self, key):
+        if key == "health":
+            self._render_health()
+            return
         super()._show(key)
         if key == "budgets" and self.isVisible() and "budgets" not in self.state.tool_results \
                 and not self.state.tool_running("budgets"):
             self.state.check_budgets()
 
+    def _run_checks(self):
+        self._checked_at = None
+        self.state.run_tool("health", health.read_health)
+
+    # ----------------------------------------------------------- Windows health
+    def _build_health(self) -> QWidget:
+        host = QWidget()
+        lay = QVBoxLayout(host)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(16)
+        self.h_checked = label("", "caption")
+        self.h_run = button("Run checks", "refresh", "primary")
+        self.h_run.clicked.connect(self._run_checks)
+        copy = button("Copy diagnostics", "copy", "ghost", tooltip="Copy a redacted summary for a support request")
+        copy.clicked.connect(lambda: QGuiApplication.clipboard().setText(self._report()))
+        export = button("Export report", "save", "ghost", tooltip="Save the redacted summary as JSON")
+        export.clicked.connect(self._export_report)
+        self.h_extras = (copy, export)
+        lay.addLayout(hbox(self.h_checked, None, copy, export, self.h_run, spacing=8))
+        self.h_note = Callout("", "info", "activity")
+        lay.addWidget(self.h_note)
+        tiles = QHBoxLayout()
+        tiles.setSpacing(16)
+        self.h_tiles = {key: self._tile(tiles, caption) for key, caption in (
+            ("disks", "Drives"), ("memory", "Memory in use"), ("battery", "Battery"), ("events", "Crashes · 7 days"))}
+        lay.addLayout(tiles)
+        mode = lambda: "list"
+        self.h_disks = Section(lay, "Drives", "What each physical drive reports about itself (S.M.A.R.T.).", mode=mode)
+        self.h_battery = Section(lay, "Battery", "How much charge the battery still holds compared with when it was "
+                                 "new. Below 80% it runs noticeably shorter.", mode=mode)
+        self.h_events = Section(lay, "Programs that crashed recently", "Errors programs wrote to the Windows "
+                                "Application log in the last 7 days, grouped by program.", mode=mode)
+        self.h_path = Section(lay, "Command-line PATH", "The folders Windows searches when you type a command. Broken "
+                              "or repeated entries slow terminals down and can start the wrong program.", mode=mode)
+        return host
+
+    @staticmethod
+    def _tile(row, caption):
+        card = Card((18, 14, 18, 14), 4)
+        card.add(ElidedLabel(caption, "label", Qt.ElideRight))
+        value = label("—", "value")
+        card.add(value)
+        sub = ElidedLabel("", "caption", Qt.ElideRight)
+        card.add(sub)
+        row.addWidget(card, 1)
+        return value, sub
+
+    def _set_tile(self, key, value, sub, state="ok"):
+        v, s = self.h_tiles[key]
+        v.setText(value)
+        v.setStyleSheet(f"color: {theme.state_color(state)};" if state in ("warn", "danger") else "")
+        s.setText(sub)
+
+    def _render_health(self):
+        if not hasattr(self, "h_tiles"):
+            return
+        busy = self.state.tool_running("health")
+        data = self.state.tool_results.get("health")
+        error = self.state.tool_errors.get("health")
+        self.h_run.setEnabled(not busy)
+        self.h_run.setText("Checking…" if busy else "Run checks again" if data else "Run checks")
+        for b in self.h_extras:
+            b.setEnabled(bool(data) and not busy)
+        self.h_checked.setText(time.strftime("Checked at %H:%M", self._checked_at) if data and self._checked_at
+                               else "")
+        sections = (self.h_disks, self.h_battery, self.h_events, self.h_path)
+        for sec in sections:
+            sec.clear()
+        if busy:
+            self.h_note.set("Checking drives, memory, battery and recent crashes. This takes a few seconds.", "info",
+                            "activity")
+        elif error:
+            self.h_note.set(f"The checks could not finish · {error}", "warn", "alert")
+        elif not data:
+            self.h_note.set("Nothing checked yet. <b>Run checks</b> reads what Windows already records; it changes "
+                            "nothing.", "info", "activity")
+        if not data:
+            for key in self.h_tiles:
+                self._set_tile(key, "—", "")
+            return
+        problems = []
+        # drives
+        disks = _rows(data.get("disks"))
+        bad = [d for d in disks if str(d.get("health")) not in ("Healthy", "")]
+        for d in disks:
+            st = _disk_state(d)
+            details = []
+            if d.get("temperature") is not None:
+                details.append(f"{d['temperature']} °C")
+            if d.get("wear") is not None:
+                details.append(f"{d['wear']}% worn")
+            self.h_disks.entry(Entry("drive", d.get("label") or "Drive", desc=" · ".join(details) or
+                                     "No temperature or wear reported.",
+                                     status=(str(d.get("health") or "Unknown"), st)))
+        if not disks:
+            self.h_disks.message("Windows did not report any physical drives.", "info", "muted")
+        self._set_tile("disks", f"{len(disks) - len(bad)} of {len(disks)}" if disks else "—",
+                       "healthy" if disks else "Not reported", "danger" if bad else "ok")
+        if bad:
+            problems.append(f"{len(bad)} drive(s) report a problem; back up their data")
+        # memory
+        memory = data.get("memory")
+        if memory and memory.get("limit"):
+            share = memory["used"] / memory["limit"]
+            st = "danger" if share > 0.9 else "warn" if share > 0.75 else "ok"
+            self._set_tile("memory", f"{share:.0%}", f"{human_size(memory['used'])} of {human_size(memory['limit'])}",
+                           st)
+            if st != "ok":
+                problems.append("memory is nearly full; close programs you are not using")
+        else:
+            self._set_tile("memory", "—", "Not reported")
+        # battery
+        batteries = [b for b in _rows(data.get("batteries")) if b.get("design")]
+        for i, b in enumerate(batteries, 1):
+            share = b["full"] / b["design"]
+            st = "ok" if share >= 0.8 else "warn" if share >= 0.6 else "danger"
+            self.h_battery.entry(Entry("power", f"Battery {i}" if len(batteries) > 1 else "Battery",
+                                       desc=f"Holds {share:.0%} of its original charge.",
+                                       status=("Good" if st == "ok" else "Worn" if st == "warn" else "Replace soon",
+                                               st)))
+        if batteries:
+            worst = min(b["full"] / b["design"] for b in batteries)
+            self._set_tile("battery", f"{worst:.0%}", "of original capacity",
+                           "ok" if worst >= 0.8 else "warn" if worst >= 0.6 else "danger")
+        else:
+            self.h_battery.message("No battery found. This is normal on a desktop PC.", "info", "muted")
+            self._set_tile("battery", "None", "Desktop or not reported")
+        # crashes
+        events = _rows(data.get("events"))
+        groups: dict[str, list[dict]] = {}
+        for e in events:
+            groups.setdefault(str(e.get("provider") or "Unknown"), []).append(e)
+        for provider, items in sorted(groups.items(), key=lambda kv: -len(kv[1])):
+            latest = max(str(e.get("time", "")) for e in items)
+            ids = ", ".join(sorted({str(e.get("id")) for e in items}))
+            self.h_events.entry(Entry("alert", provider, f"{len(items)} error(s) · latest {latest}",
+                                      desc=f"Event ID {ids}", icon_color=theme.state_color("warn")))
+        if not events:
+            self.h_events.message("No program reported an error in the last 7 days.")
+        elif len(events) >= 12:
+            self.h_events.footer(label("Showing the 12 most recent errors.", "caption"))
+        self._set_tile("events", str(len(events)) if events else "None",
+                       f"from {len(groups)} program(s)" if events else "No errors", "warn" if events else "ok")
+        # PATH
+        paths = data.get("path") or {}
+        kinds = (("missing", "Folder does not exist", "x-circle", "warn"),
+                 ("duplicates", "Listed more than once", "copy", "muted"),
+                 ("relative", "Not a full path, so it depends on the current folder", "alert", "warn"))
+        issues = 0
+        for kind, why, ic, st in kinds:
+            for entry in paths.get(kind) or []:
+                issues += 1
+                self.h_path.entry(Entry(ic, entry or "(empty entry)", why, icon_color=theme.state_color(st)))
+        if not issues:
+            self.h_path.message("Every PATH entry exists and none is repeated.")
+        for name, where in (paths.get("tools") or {}).items():
+            self.h_path.entry(Entry("check-circle" if where else "info", name, where or "Not found on PATH",
+                                    icon_color=theme.state_color("ok" if where else "muted"),
+                                    status=("Found", "ok") if where else ("Not installed", "muted")))
+        if issues:
+            problems.append(f"{issues} PATH entr{'y' if issues == 1 else 'ies'} could be cleaned up")
+        if not busy and not error:
+            if problems:
+                self.h_note.set("<b>Worth a look:</b> " + "; ".join(problems) + ".", "warn", "alert")
+            else:
+                self.h_note.set("<b>Everything looks healthy.</b> Drives, memory and battery are fine.", "ok",
+                                "check-circle")
+
     def _budgets(self, card):
         busy = self.state.tool_running("budgets")
-        add = button("Add budget", "folder-plus", "primary")
+        add = button("Add folder", "folder-plus", "primary")
         add.clicked.connect(lambda: self._budget_dialog())
         check = button("Checking…" if busy else "Check now", "refresh")
         check.clicked.connect(self.state.check_budgets)
@@ -130,59 +324,16 @@ class HealthPage(_CardTabs):
         add.setEnabled(not busy)
 
     def _budget_dialog(self, path="", amount=0):
-        path = path or QFileDialog.getExistingDirectory(self, "Choose a folder for the budget")
+        path = path or QFileDialog.getExistingDirectory(self, "Choose a folder to watch")
         if not path:
             return
-        gb, ok = QInputDialog.getDouble(self, "Folder budget", "Size limit in GB", amount / 1024**3 or 20,
+        gb, ok = QInputDialog.getDouble(self, "Folder limit", "Warn me when this folder is bigger than (GB)", amount / 1024**3 or 20,
                                         0.01, 1_000_000, 2)
         if ok:
             try:
                 self.state.set_folder_budget(os.path.abspath(path), round(gb * 1024**3))
             except OSError as exc:
-                QMessageBox.warning(self, "Could not save budget", str(exc))
-
-    def _health(self, card):
-        busy = self.state.tool_running("health")
-        check = button("Checking…" if busy else "Run checks", "refresh", "primary")
-        check.setEnabled(not busy)
-        check.clicked.connect(lambda: self.state.run_tool("health", health.read_health))
-        export = button("Export redacted report", "save")
-        export.clicked.connect(self._export_report)
-        copy = button("Copy diagnostics", "copy", "ghost")
-        copy.clicked.connect(lambda: QGuiApplication.clipboard().setText(self._report()))
-        card.add(hbox(label("Windows health", "section"), None, copy, export, check))
-        data = self.state.tool_results.get("health")
-        if not data:
-            card.add(label("Run read-only checks for memory pressure, recent application errors, battery and drives.",
-                           "secondary", wrap=True))
-            return
-        memory = data.get("memory")
-        memory_text = (f"{human_size(memory['used'])} committed of {human_size(memory['limit'])}"
-                       if memory else "Unavailable")
-        card.add(hbox(label("Memory commit", "strong"), None, label(memory_text, "secondary")))
-        for field, title, render in (
-            ("batteries", "Battery health", lambda x: f"{x['full'] / x['design']:.0%} of design capacity"),
-            ("disks", "Drive health", _disk_text),
-            ("events", "Recent application errors", lambda x: f"{x['time']} · {x['provider']} · Event {x['id']}"),
-        ):
-            card.add(divider())
-            card.add(label(title, "strong"))
-            rows = data.get(field) or []
-            for item in rows:
-                card.add(ElidedLabel(render(item), "secondary"))
-            if not rows:
-                card.add(label("No data returned by Windows.", "caption"))
-        card.add(divider())
-        card.add(label("PATH doctor", "strong"))
-        paths = data["path"]
-        for kind, title in (("missing", "Missing"), ("duplicates", "Duplicate"), ("relative", "Relative or empty")):
-            entries = paths[kind]
-            if entries:
-                card.add(label(f"{len(entries)} {title.lower()} entries", "label"))
-                for path in entries:
-                    card.add(ElidedLabel(path or "(empty entry)", "secondary"))
-        for name, path in paths["tools"].items():
-            card.add(ElidedLabel(f"{name} · {path or 'Unavailable on PATH'}", "secondary"))
+                QMessageBox.warning(self, "Could not save the limit", str(exc))
 
     def _report(self):
         watchdog = self.state.watchdog

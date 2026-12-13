@@ -63,11 +63,11 @@ Each sidebar page, in order:
 | **Clean up** | Empties caches that programs rebuild by themselves. This is never a default action: you get a warning and must tick a confirmation box. |
 | *Maintenance* | |
 | **Projects** | **Build output**: rebuildable `node_modules`, `target`, `build`, … inside a project, with clean. **Space breakdown**: source vs dependencies vs assets vs build output vs caches. |
-| **PC health** | **Windows health**: memory, battery, drive health, recent app errors, PATH doctor, redacted report export. **Folder limits**: size limits per folder with tray alerts. |
+| **PC health** | **Windows health**: summary tiles for drives, memory, battery and crashes, then drive S.M.A.R.T. status, battery wear, programs that crashed in the last 7 days (grouped), and a PATH check, plus a redacted report export. Runs automatically the first time you open it. **Folder limits**: size limits per folder with tray alerts. |
 | **Moved folders** | Checks every relocation and repairs missing links, recreated folders (merged back), wrong targets and dangling links. It can also search any folder for broken links. |
 | **History** | Every operation, with undo for moves. |
 | *Protection* | |
-| **Security** | Which apps used the camera, microphone, location or screen capture. Programs with live connections or open ports. Everything that starts automatically, including malware hiding places (Winlogon, IFEO, AppInit, WMI). Remote-access and monitoring tools, browser extensions with broad permissions, hosts, proxy, RDP and Defender status. Every finding comes with a plain reason. |
+| **Security** | Which apps used the camera, microphone, location or screen capture. Programs with live connections or open ports, each with a **Block** button. Everything that starts automatically, including malware hiding places (Winlogon, IFEO, AppInit, WMI). Remote-access and monitoring tools, browser extensions with broad permissions. **Firewall & protection**: Windows Firewall status per network type (with Turn on), programs blocked by DriveShift (with Allow again), hosts, proxy, RDP and Defender status. Every finding comes with a plain reason. |
 | **Privacy** | Activity traces Windows keeps (UserAssist, BAM, Timeline, jump lists, ShellBags, thumbnail cache, Recall snapshots, …), data-sharing switches and privacy profiles. Clearing always makes a backup first, so it can be restored. **Safe sharing** checks a folder for secrets and exports clean copies of photos and Office files with their metadata removed. |
 | **Settings / About** | Theme, target drive, robocopy threads, tray and autostart, low-space limit, signed update check. |
 
@@ -248,6 +248,7 @@ DriveShift/
 │  │  ├─ history.py         JSONL operation log
 │  │  ├─ updates.py         signed-update check against a GitHub release
 │  │  ├─ autostart.py       start with Windows (HKCU Run)
+│  │  ├─ firewall.py        Windows Firewall status and DriveShift block rules (rule group "DriveShift")
 │  │  └─ winapi.py          ctypes: drives, processes, elevation, Explorer, Recycle Bin
 │  ├─ ui/                   PySide6 interface
 │  │  ├─ app.py             QApplication setup, run_gui()

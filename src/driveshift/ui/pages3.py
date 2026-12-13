@@ -11,10 +11,10 @@ import time
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QMessageBox,
+from PySide6.QtWidgets import (QWidget, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QMessageBox,
                                QTableWidgetItem, QVBoxLayout)
 
-from ..core import observations, privacy, privacy_tools, watchdog
+from ..core import firewall, observations, privacy, privacy_tools, watchdog
 from ..core.fsutil import human_size
 from ..core.winapi import is_admin, open_in_explorer, open_uri
 from . import theme
@@ -87,7 +87,9 @@ def _level_badge(level):
 
 # ================================================================== Watchdog
 WATCHDOG_TABS = [("sensors", "Sensors"), ("network", "Online"), ("startup", "Startup"), ("remote", "Remote"),
-                 ("extensions", "Extensions"), ("protection", "Protection"), ("changes", "Changes")]
+                 ("extensions", "Extensions"), ("protection", "Firewall & protection"), ("changes", "Changes")]
+FW_PROFILES = {"Domain": "Work network (domain)", "Private": "Home network (private)",
+               "Public": "Public network (cafés, airports)"}
 
 
 class WatchdogPage(Page):
@@ -136,7 +138,17 @@ class WatchdogPage(Page):
                                mode=m)
         self.s_ext = Section(t("extensions"), "Browser extensions", "Extensions see what you do in the browser. Broad "
                              "access is normal for some (password managers, ad blockers) but worth knowing.", mode=m)
-        self.s_checks = Section(t("protection"), "Network and protection",
+        fw_settings = button("Windows firewall settings", "external", "ghost")
+        fw_settings.clicked.connect(lambda: _open("windowsdefender://network"))
+        self.s_fw = Section(t("protection"), "Firewall status", "Windows Defender Firewall keeps a separate setting for "
+                            "each kind of network. It should be on for all three.", fw_settings, mode=m, min_tile=260)
+        self.fw_block_btn = button("Block a program…", "shield", "primary")
+        self.fw_block_btn.clicked.connect(self._fw_pick)
+        self.s_fw_apps = Section(t("protection"), "Programs blocked by DriveShift",
+                                 "These programs cannot reach the network or be reached from it. DriveShift only lists "
+                                 "and removes the rules it created; Windows asks for administrator permission for "
+                                 "every change.", self.fw_block_btn, mode=m, min_tile=280)
+        self.s_checks = Section(t("protection"), "Other network and protection checks",
                                 "Hosts file, proxy, Remote Desktop, Defender status and exclusions.", mode=m)
         alerts = QCheckBox("Tray alerts for security changes")
         alerts.setChecked(bool(state.settings.extra.get("watchdog_alerts")))
@@ -145,9 +157,13 @@ class WatchdogPage(Page):
                                       "New startup entries, extensions and sensor use compared with the last scan.",
                                       alerts, mode=m)
         self.body.addStretch(1)
+        self.listen(state.tool_changed, self._fw_tool)
         self.listen(state.watchdog_step, self._step)
         self.listen(state.watchdog_done, self._done)
         self.listen(state.watchdog_failed, self._scan_failed)
+        if "firewall" not in state.tool_results:
+            state.run_tool("firewall", firewall.read_state)
+        self._render_firewall()
         if state.watchdog is not None:
             self._done(state.watchdog)
         elif not state.watchdog_running:
@@ -219,6 +235,7 @@ class WatchdogPage(Page):
         self._busy(True)
         self.status.set("Scanning...", "info", "radar")
         self.state.start_watchdog()
+        self.state.run_tool("firewall", firewall.read_state)
 
     def _step(self, text: str):
         self.status.set(text + "...", "info", "radar")
@@ -264,6 +281,7 @@ class WatchdogPage(Page):
         self._render_ext(r)
         self._render_checks(r)
         self._render_changes()
+        self._render_firewall()
 
     def _matches(self, *fields: str) -> bool:
         query = self.search.text().strip().casefold()
@@ -366,6 +384,8 @@ class WatchdogPage(Page):
                 right.append(_icon_btn("external", "Show in File Explorer", _reveal(n.path)))
             right.append(_icon_btn("copy", "Copy remote addresses", lambda _=False, n=n: QGuiApplication.clipboard()
                                    .setText("\n".join(f"{a}:{p}" for a, p in n.remotes))))
+            if n.path and n.path.lower().endswith(".exe"):
+                right.append(self._fw_button(n.path, f.desc if f and f.desc else n.name))
             s.entry(Entry("globe", title, "  ·  ".join(parts), right=right,
                           reasons=[x for x in n.reasons if x[0] != watchdog.OK], badge=_level_badge(n.level),
                           app_path=n.path, value=f"{len(n.remotes)}",
@@ -475,7 +495,8 @@ class WatchdogPage(Page):
         icon = {watchdog.OK: "check-circle", watchdog.INFO: "info", watchdog.WARN: "alert", watchdog.DANGER: "x-circle"}
         state = {watchdog.OK: "ok", watchdog.INFO: "info", watchdog.WARN: "warn", watchdog.DANGER: "danger"}
         checks = [c for c in r.checks if self._matches(c.title, c.detail)]
-        self.tabs.set_count("protection", sum(1 for c in checks if c.level in (watchdog.WARN, watchdog.DANGER)))
+        self._check_issues = sum(1 for c in checks if c.level in (watchdog.WARN, watchdog.DANGER))
+        self._set_protection_count()
         if not checks:
             self._empty(s, "No network or protection checks available.")
         for c in checks:
@@ -486,6 +507,135 @@ class WatchdogPage(Page):
                 right.append(b)
             s.entry(Entry(icon[c.level], c.title, desc=c.detail, right=right,
                           icon_color=theme.state_color(state[c.level]), badge=_level_badge(c.level)))
+
+    # ----------------------------------------------------------- firewall
+    def _fw_state(self) -> firewall.FirewallState | None:
+        return self.state.tool_results.get("firewall")
+
+    def _fw_busy(self) -> bool:
+        return self.state.tool_running("firewall-change")
+
+    def _fw_tool(self, key: str) -> None:
+        if key not in ("firewall", "firewall-change"):
+            return
+        if key == "firewall-change" and not self._fw_busy():
+            if error := self.state.tool_errors.pop("firewall-change", None):
+                QMessageBox.warning(self, "Firewall", error)
+            elif isinstance(self.state.tool_results.get("firewall-change"), firewall.FirewallState):
+                self.state.tool_results["firewall"] = self.state.tool_results.pop("firewall-change")
+        self._render_firewall()
+        if self.state.watchdog is not None:
+            self._render_net(self.state.watchdog)
+
+    def _fw_button(self, path: str, name: str) -> QWidget:
+        st = self._fw_state()
+        blocked = st.block_for(path) if st else None
+        if blocked and blocked.directions:
+            b = button("Blocked", "shield-check", "ghost", tooltip="Allow it again on the Firewall & protection tab")
+            b.clicked.connect(lambda: self.tabs.select("protection"))
+        else:
+            b = button("Block", "shield", tooltip="Stop this program from using the network")
+            b.clicked.connect(lambda _=False: self._fw_block(path, name))
+        b.setEnabled(not self._fw_busy() and st is not None)
+        return b
+
+    def _fw_pick(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Choose a program to block", os.environ.get("ProgramFiles", ""),
+                                              "Programs (*.exe)")
+        if path:
+            self._fw_block(os.path.normpath(path), os.path.basename(path))
+
+    def _fw_block(self, path: str, name: str) -> None:
+        box = QMessageBox(self)
+        box.setWindowTitle("Block in firewall")
+        box.setIcon(QMessageBox.Question)
+        box.setText(f"Block {name} from the network?")
+        box.setInformativeText(f"{path}\n\nDriveShift adds Windows Firewall rules for this program. Windows asks for "
+                               "administrator permission. You can allow it again on the Firewall & protection tab.")
+        both = box.addButton("Block all traffic", QMessageBox.AcceptRole)
+        out = box.addButton("Block outgoing only", QMessageBox.AcceptRole)
+        box.addButton(QMessageBox.Cancel)
+        box.setDefaultButton(both)
+        box.exec()
+        picked = box.clickedButton()
+        if picked not in (both, out):
+            return
+        directions = firewall.DIRECTIONS if picked is both else (firewall.OUTBOUND,)
+        try:
+            ops = firewall.block_ops(path, directions, self._fw_state())
+        except firewall.FirewallError as exc:
+            QMessageBox.warning(self, "Firewall", str(exc))
+            return
+        if not ops:
+            QMessageBox.information(self, "Firewall", f"{name} is already blocked.")
+            return
+        self._fw_apply(ops)
+
+    def _fw_allow(self, block: firewall.AppBlock) -> None:
+        if QMessageBox.question(self, "Allow in firewall", f"Remove DriveShift's block rules for {block.name}?\n\n"
+                                f"{block.program}") == QMessageBox.Yes:
+            self._fw_apply(firewall.allow_ops(block))
+
+    def _fw_apply(self, ops: list[dict]) -> None:
+        self.state.run_tool("firewall-change", firewall.apply, ops)
+
+    def _set_protection_count(self) -> None:
+        n = getattr(self, "_fw_issues", 0) + getattr(self, "_check_issues", 0)
+        self.tabs.set_count("protection", n or None)
+
+    def _render_firewall(self) -> None:
+        st = self._fw_state()
+        busy = self._fw_busy()
+        self.fw_block_btn.setEnabled(st is not None and not busy)
+        s, a = self.s_fw, self.s_fw_apps
+        s.clear()
+        a.clear()
+        if busy:
+            s.message("Waiting for the firewall change. Approve the Windows permission prompt if it is open.",
+                      "shield", "info")
+        if st is None:
+            if error := self.state.tool_errors.get("firewall"):
+                s.message(f"Could not read the firewall · {error}", "alert", "warn")
+            else:
+                s.message("Reading the firewall...", "search", "info")
+            return
+        if not st.available:
+            s.message("Windows did not report the firewall state. The Windows Defender Firewall service may be "
+                      "stopped or managed by other security software.", "alert", "warn")
+        off = [p for p in st.profiles if not p.enabled]
+        self._fw_issues = len(off)
+        self._set_protection_count()
+        for p in st.profiles:
+            inbound = "Unexpected incoming connections are blocked" if p.inbound == "Block" else \
+                "Incoming connections are allowed by default"
+            outbound = "programs may connect out" if p.outbound == "Allow" else "outgoing traffic is blocked by default"
+            right = []
+            if not p.enabled:
+                on = button("Turn on", "shield-check", "primary")
+                on.setEnabled(not busy)
+                on.clicked.connect(lambda _=False, n=p.name: self._fw_apply(firewall.profile_on_ops([n])))
+                right.append(on)
+            s.entry(Entry("shield-check" if p.enabled else "alert", FW_PROFILES.get(p.name, p.name),
+                          desc=f"{inbound}; {outbound}." if p.enabled else
+                          "Off. Programs on this kind of network are not filtered at all.",
+                          icon_color=theme.state_color("ok" if p.enabled else "danger"),
+                          status=("On", "ok") if p.enabled else ("Off", "danger"), right=right))
+        if not st.blocks:
+            a.message("No program is blocked yet. Use Block a program…, or the Block button on the Online tab.",
+                      "shield", "muted")
+        for b in st.blocks:
+            dirs = b.directions
+            what = "all traffic" if len(dirs) == 2 else "outgoing traffic" if dirs == [firewall.OUTBOUND] else \
+                "incoming traffic" if dirs else "rule turned off"
+            allow = button("Allow again", "undo")
+            allow.setEnabled(not busy)
+            allow.clicked.connect(lambda _=False, b=b: self._fw_allow(b))
+            exists = os.path.exists(os.path.expandvars(b.program))
+            a.entry(Entry("shield", b.name, b.program, app_path=b.program if exists else None,
+                          status=(f"Blocked · {what}", "danger" if dirs else "muted"),
+                          desc="" if exists else "This program is no longer on disk.",
+                          right=[_icon_btn("external", "Show in File Explorer", _reveal(b.program)), allow]
+                          if exists else [allow]))
 
     def _render_changes(self):
         s = self.watchdog_delta
