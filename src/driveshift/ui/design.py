@@ -3,6 +3,7 @@ ring and sparkline charts, and clickable stat / action tiles."""
 
 from __future__ import annotations
 
+import re
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
@@ -57,7 +58,7 @@ class RingGauge(QWidget):
         p = theme.current()
         qp = QPainter(self)
         qp.setRenderHint(QPainter.Antialiasing)
-        width = max(8, self.width() // 12)
+        width = max(5, self.width() // 12)
         rect = QRectF(width / 2 + 2, width / 2 + 2, self.width() - width - 4, self.height() - width - 4)
         pen = QPen(QColor(p.track), width)
         pen.setCapStyle(Qt.RoundCap)
@@ -198,29 +199,29 @@ def action_tile(icon_name: str, title: str, sub: str) -> _Clickable:
 
 # ------------------------------------------------------------------ page hero
 def chip(icon_name: str, caption: str, value: str, state: str = "muted", tip: str = "") -> QFrame:
-    """Small summary box: tinted icon, caption and a value."""
+    """One inline figure of a page hero: a small tinted icon, a caption and a value, with a divider on its left."""
     box = QFrame()
-    box.setObjectName("StatChip")
+    box.setObjectName("HeroStat")
     lay = QHBoxLayout(box)
-    lay.setContentsMargins(10, 7, 12, 7)
-    lay.setSpacing(9)
+    lay.setContentsMargins(14, 0, 4, 0)
+    lay.setSpacing(8)
     color = theme.state_color(state) if state != "muted" else theme.current().text2
-    lay.addWidget(badge_icon(icon_name, color, 26))
+    lay.addWidget(IconLabel(icon_name, color, 16), 0, Qt.AlignVCenter)
     v = ElidedLabel(value, "size", Qt.ElideRight)
     if state in ("warn", "danger"):
         v.setStyleSheet(f"color: {color};")
-    lay.addLayout(vbox(ElidedLabel(caption, "caption", Qt.ElideRight), v, spacing=1), 1)
+    lay.addLayout(vbox(ElidedLabel(caption, "caption", Qt.ElideRight), v, spacing=0), 1)
     box.setToolTip(tip or f"{caption}: {value}")
     return box
 
 
 class PageHero(QFrame):
-    """Gradient summary card at the top of a page: an icon badge (or a ring), a one-line verdict with detail,
-    and a row of summary chips. The chips sit beside the text when the card is wide enough and wrap below it
-    otherwise, so the card stays short. ``compact`` lowers the width needed to keep them beside the text."""
+    """Slim summary strip at the top of a page: an icon badge (or a small ring), a one-line verdict with a
+    one-line detail, and inline figures split by dividers. The figures sit beside the text when the strip is
+    wide enough and wrap below it otherwise. ``compact`` lowers the width needed to keep them beside the text."""
 
-    CHIP_W = 180     # width one chip needs beside the text
-    TEXT_W = 300     # width the headline needs beside the chips
+    CHIP_W = 165     # width one figure needs beside the text
+    TEXT_W = 300     # width the headline needs beside the figures
 
     def __init__(self, icon_name: str, compact: bool = False, ring: bool = False, parent=None):
         super().__init__(parent)
@@ -228,23 +229,22 @@ class PageHero(QFrame):
         self.icon_name = icon_name
         self.compact = compact
         top = QHBoxLayout(self)
-        top.setContentsMargins(16, 12, 16, 12)
-        top.setSpacing(14)
+        top.setContentsMargins(12, 9, 14, 9)
+        top.setSpacing(12)
         self.badge_holder = QHBoxLayout()
         top.addLayout(self.badge_holder)
-        self.ring = RingGauge(76) if ring else None
+        self.ring = RingGauge(40) if ring else None
         if self.ring:
-            self.badge_holder.addWidget(self.ring)
+            self.badge_holder.addWidget(self.ring, 0, Qt.AlignVCenter)
         self.headline = QLabel()
-        self.headline.setProperty("role", "title2")
+        self.headline.setProperty("role", "herohead")
         self.headline.setTextFormat(Qt.RichText)
-        self.headline.setWordWrap(True)
-        self.detail = label("", "secondary", wrap=True)
-        self.text = vbox(self.headline, self.detail, spacing=2)
+        self.detail = ElidedLabel("", "caption", Qt.ElideRight)
+        self.text = vbox(self.headline, self.detail, spacing=1)
         self.chips = QHBoxLayout()
-        self.chips.setSpacing(8)
+        self.chips.setSpacing(6)
         self.main = QBoxLayout(QBoxLayout.LeftToRight)
-        self.main.setSpacing(14)
+        self.main.setSpacing(10)
         self.main.addLayout(self.text, 1)
         self.main.addLayout(self.chips, 2)
         top.addLayout(self.main, 1)
@@ -252,15 +252,18 @@ class PageHero(QFrame):
 
     def _arrange(self) -> None:
         n = self.chips.count()
-        need = (self.TEXT_W - (60 if self.compact else 0)) + n * self.CHIP_W + (96 if self.ring else 60)
+        need = (self.TEXT_W - (60 if self.compact else 0)) + n * self.CHIP_W + 60
         side = n == 0 or self.width() >= need
         direction = QBoxLayout.LeftToRight if side else QBoxLayout.TopToBottom
+        if n:   # a figure that starts its own row needs no divider
+            first = self.chips.itemAt(0).widget()
+            first.setStyleSheet("" if side else "QFrame#HeroStat { border-left: none; }")
+            first.layout().setContentsMargins(14 if side else 0, 0, 4, 0)
         if self.main.direction() != direction:
             self.main.setDirection(direction)
-            self.main.setSpacing(14 if side else 10)
+            self.main.setSpacing(10 if side else 8)
             self.main.setStretch(0, 1 if side else 0)
             self.main.setStretch(1, 2 if side else 0)
-            self.main.setAlignment(self.text, Qt.AlignVCenter if side else Qt.AlignmentFlag(0))
 
     def resizeEvent(self, e) -> None:
         super().resizeEvent(e)
@@ -271,12 +274,11 @@ class PageHero(QFrame):
             return
         clear_layout(self.badge_holder)
         color = theme.state_color(state) if state != "muted" else theme.current().text2
-        self.badge_holder.addWidget(badge_icon(icon_name or self.icon_name, color, 42), 0, Qt.AlignVCenter)
+        self.badge_holder.addWidget(badge_icon(icon_name or self.icon_name, color, 34), 0, Qt.AlignVCenter)
 
     def set_text(self, headline: str, detail: str = "", state: str | None = None) -> None:
         self.headline.setText(headline)
-        self.detail.setText(detail)
-        self.detail.setVisible(bool(detail))
+        self._detail(detail)
         if state:
             self.set_state(state)
 
@@ -285,20 +287,27 @@ class PageHero(QFrame):
         if html.startswith("<b>") and "</b>" in html:
             head, rest = html[3:].split("</b>", 1)
             self.headline.setText(head.strip())
-            self.detail.setText(rest.strip())
+            self._detail(rest)
         else:
             self.headline.setText(html)
-            self.detail.setText("")
-        self.detail.setVisible(bool(self.detail.text()))
+            self._detail("")
         self.set_state(state, icon_name)
 
     # Callout compatibility, so pages can swap a Callout for a hero without other changes
     def set(self, html: str, state: str = "info", icon_name: str | None = None) -> None:
         self.set_message(html, state, icon_name)
 
+    def _detail(self, text: str) -> None:
+        plain = " ".join(re.sub(r"<[^>]+>", " ", text or "").replace("&nbsp;", " ").split())
+        self.detail.setText(plain)
+        self.detail.setToolTip(plain)
+        self.detail.setVisible(bool(plain))
+
     def set_ring(self, share: float, text: str, caption: str, color: str) -> None:
+        # the strip's ring is too small for a figure: the headline carries it, the ring shows the share
         if self.ring:
-            self.ring.set(share, text, caption, color)
+            self.ring.set(share, "", "", color)
+            self.ring.setToolTip(f"{text} {caption}".strip())
 
     def set_chips(self, chips: list[tuple]) -> None:
         """chips: (icon, caption, value[, state[, tooltip]])"""
