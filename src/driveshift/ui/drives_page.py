@@ -328,8 +328,9 @@ class DrivesPage(Page):
         if not root:
             return
         if self.state.analysis_running:
-            QMessageBox.information(self, "DriveShift", "A scan is already running. Wait for it to finish or "
-                                                        "cancel it first.")
+            running = self.state.analysis_scan.root if self.state.analysis_scan else "another location"
+            QMessageBox.information(self, "DriveShift", f"A deep scan of {running} is already running. You can "
+                                    "follow or cancel it in the activity panel in the bottom-right corner.")
             return
         self.selected = root
         self.state.start_analysis(root)

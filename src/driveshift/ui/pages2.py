@@ -245,7 +245,10 @@ class GamesPage(Page):
 
     def _done(self, res):
         self._timer.stop()
-        self.measured = {g.key for g in res.games}
+        # after a cancel only some games were measured; keep "—" for the rest instead of showing 0 B
+        self.measured |= {g.key for g in res.games if g.size}
+        if getattr(self.state, "_games_complete", True):
+            self.measured = {g.key for g in res.games}
         self._busy(False)
         self.rebuild()
 

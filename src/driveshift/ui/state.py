@@ -8,6 +8,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from functools import partial
+from typing import Callable
 
 from PySide6.QtCore import QObject, QTimer, Qt, Signal
 from PySide6.QtWidgets import QMessageBox, QWidget
@@ -20,6 +21,32 @@ from ..core.fsutil import human_size
 from ..core.scanner import ScanItem
 from .dialogs import CleanConfirmDialog, OperationDialog
 from .workers import AnalyzeWorker, FuncWorker, GamesWorker, ScanWorker
+
+
+@dataclass
+class Activity:
+    """One piece of background work, as shown in the activity panel."""
+    key: str
+    title: str
+    detail: str = ""
+    page: str = ""                      # sidebar page that shows the result
+    cancel: Callable[[], None] | None = None
+    cancelling: bool = False
+
+
+# background tools started through run_tool(): title and the page that shows them
+TOOL_INFO = {
+    "budgets": ("Checking folder budgets", "tools"),
+    "projects": ("Scanning project output", "tools"),
+    "health": ("Running PC health checks", "tools"),
+    "leftovers": ("Looking for app leftovers", "inspect"),
+    "leftovers-auto": ("Checking for app leftovers", "inspect"),
+    "footprint": ("Measuring project footprint", "inspect"),
+    "share-review": ("Reviewing files for Safe Share", "inspect"),
+    "share-export": ("Exporting clean copies", "inspect"),
+    "secrets": ("Scanning for secrets", "privacy"),
+    "release": ("Checking for updates", "about"),
+}
 
 
 @dataclass
@@ -128,6 +155,11 @@ class AppState(QObject):
             self._worker.stop()
             self._worker.wait(5000)
 
+    def cancel_scan(self) -> None:
+        """Ask the folder scan to stop without blocking the UI; scan_finished follows."""
+        if self._worker and self._worker.isRunning():
+            self._worker.stop()
+
     def _on_discovered(self, items: list) -> None:
         old = self.items
         self.items = {}
@@ -180,18 +212,38 @@ class AppState(QObject):
         if self._alive("_games_w"):
             return
         self._games_w = GamesWorker(self)
+        self._games_measured = 0
+        self._games_complete = False
         self._games_w.found.connect(self._games_found)
-        self._games_w.measured.connect(self.games_measured.emit)
+        self._games_w.measured.connect(self._game_measured)
         self._games_w.finished_all.connect(self._games_done)
+        self._games_w.finished.connect(self._games_stopped)
         self._games_w.start()
 
     def _games_found(self, res) -> None:
         self.games = res
         self.games_found.emit(res)
 
+    def _game_measured(self, g) -> None:
+        self._games_measured += 1
+        self.games_measured.emit(g)
+
     def _games_done(self, res) -> None:
+        self._games_complete = True
         self.games = res
         self.games_done.emit(res)
+
+    def _games_stopped(self) -> None:
+        # A cancelled games scan never sends finished_all: release the pages waiting for it.
+        if not self._games_complete:
+            if self.games is None:
+                from ..core import games
+                self.games = games.GamesResult([], [], [], [])
+            self.games_done.emit(self.games)
+
+    def cancel_games(self) -> None:
+        if self._alive("_games_w"):
+            self._games_w.stop()
 
     @property
     def games_running(self) -> bool:
@@ -260,6 +312,44 @@ class AppState(QObject):
     @property
     def analysis_running(self) -> bool:
         return self.analysis_scan is not None
+
+    # ------------------------------------------------------------ activity
+    def activities(self) -> list[Activity]:
+        """Everything running in the background right now, for the activity panel."""
+        out: list[Activity] = []
+        if self.scanning:
+            stopping = bool(self._worker and self._worker._stop.is_set())
+            out.append(Activity("scan", "Measuring folders",
+                                f"{len(self.measured)} of {len(self.items) or '…'} folders measured",
+                                "scan", self.cancel_scan, stopping))
+        if (scan := self.analysis_scan) is not None:
+            out.append(Activity("analysis", f"Deep scan of {scan.root}",
+                                f"{scan.files:,} files  ·  {human_size(scan.bytes_scanned)}  ·  "
+                                f"{time.monotonic() - scan.started_at:.0f} s",
+                                "drives", self.cancel_analysis, scan.cancelling))
+        if self.games_running:
+            total = len(self.games.games) if self.games else 0
+            stopping = self._games_w._stop.is_set()
+            out.append(Activity("games", "Reading game libraries",
+                                f"{self._games_measured} of {total} games measured" if total else "Finding launchers…",
+                                "games", self.cancel_games, stopping))
+        if self._alive("_ins_w") or self._alive("_hid_w"):
+            out.append(Activity("insights", "Checking hidden system space", "Finishes on its own", "system"))
+        if self.watchdog_running:
+            out.append(Activity("watchdog", "Watchdog scan", "Finishes on its own", "watchdog"))
+        if self._alive("_pv_w"):
+            out.append(Activity("privacy", "Reading privacy traces", "Finishes on its own", "privacy"))
+        for key in list(self._tool_workers):
+            title, page = TOOL_INFO.get(key, (key.replace("-", " ").capitalize(), ""))
+            cancel = partial(self.cancel_tool, key) if key in self._tool_stops else None
+            out.append(Activity(f"tool:{key}", title, "" if cancel else "Finishes on its own", page, cancel,
+                                self.tool_cancelling(key)))
+        return out
+
+    def cancel_all(self) -> None:
+        for act in self.activities():
+            if act.cancel and not act.cancelling:
+                act.cancel()
 
     def start_watchdog(self) -> None:
         from ..core import sysinfo, watchdog

@@ -8,13 +8,14 @@ from PySide6.QtCore import QEasingCurve, QEvent, QSize, Qt, QTimer, QVariantAnim
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
                                QListWidget, QListWidgetItem, QMainWindow, QMenu, QProgressBar, QPushButton,
-                               QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget)
+                               QScrollArea, QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget)
 
 from .. import APP_NAME, __version__
 from ..core import history
 from ..core.fsutil import human_size
 from ..core.winapi import free_space, is_admin, system_drive
 from . import theme
+from .activity import ActivityCenter
 from .icon import app_icon, logo_pixmap
 from .drives_page import DrivesPage
 from .inspection_page import InspectionPage
@@ -29,19 +30,21 @@ from .winstyle import apply_title_bar
 
 NAV_MAIN = [
     ("dashboard", "Overview", "dashboard", DashboardPage),
-    ("scan", "Folders", "folder", ScanPage),
-    ("games", "Games", "cat-game-dev", GamesPage),
     ("drives", "Drives", "drive", DrivesPage),
+    ("scan", "Folders", "folder", ScanPage),
     ("space", "Space map", "pie-chart", SpacePage),
+    ("games", "Games", "cat-game-dev", GamesPage),
     ("system", "System", "monitor", SystemPage),
+    ("clean", "Clean up", "trash", CleanPage),
     ("tools", "Tools", "wrench", ToolsPage),
     ("inspect", "Inspect", "search", InspectionPage),
+    ("links", "Links", "link", LinksPage),
+    ("history", "History", "history", HistoryPage),
     ("watchdog", "Watchdog", "radar", WatchdogPage),
     ("privacy", "Privacy", "fingerprint", PrivacyPage),
-    ("links", "Links", "link", LinksPage),
-    ("clean", "Clean up", "trash", CleanPage),
-    ("history", "History", "history", HistoryPage),
 ]
+# a section heading is drawn above these pages
+NAV_SECTIONS = {"drives": "Storage", "tools": "Tools", "watchdog": "Protection"}
 NAV_BOTTOM = [
     ("settings", "Settings", "settings", SettingsPage),
     ("about", "About", "info", AboutPage),
@@ -159,6 +162,7 @@ class MainWindow(QMainWindow):
         self.state.scan_started.connect(self._scan_state)
         self.state.scan_finished.connect(self._scan_state)
         self.state.tray_notice.connect(self._tray_notice)
+        self.state.analysis_done.connect(self._analysis_finished)
         self.current = "dashboard"
         self.toasts: list[Toast] = []
         self.apply_theme(self.state.settings.theme, rebuild=False)
@@ -253,7 +257,7 @@ class MainWindow(QMainWindow):
         b.setCursor(Qt.PointingHandCursor)
         b.setIconSize(QSize(16, 16))
         b.setIcon(icon(icon_name, p.text2))
-        b.toggled.connect(lambda on, b=b, n=icon_name: b.setIcon(icon(n, p.text if on else p.text2)))
+        b.toggled.connect(lambda on, b=b, n=icon_name: b.setIcon(icon(n, p.accent_text if on else p.text2)))
         b.clicked.connect(lambda _=False, k=key: self.go(k))
         self.nav_group.addButton(b)
         self.nav_buttons[key] = b
@@ -299,9 +303,30 @@ class MainWindow(QMainWindow):
         self.nav_group = QButtonGroup(self)
         self.nav_group.setExclusive(True)
         self.nav_buttons: dict[str, QPushButton] = {}
+        self.nav_sections: list[tuple[QLabel, QFrame]] = []
+        nav_host = QWidget()
+        nav_host.setObjectName("NavHost")
+        nl = QVBoxLayout(nav_host)
+        nl.setContentsMargins(0, 0, 0, 0)
+        nl.setSpacing(2)
         for key, text, ic, _ in NAV_MAIN:
-            sl.addWidget(self._nav_button(key, text, ic))
-        sl.addStretch(1)
+            if key in NAV_SECTIONS:
+                heading = QLabel(NAV_SECTIONS[key].upper())
+                heading.setObjectName("NavSection")
+                rule = QFrame()
+                rule.setObjectName("NavRule")
+                nl.addWidget(heading)
+                nl.addWidget(rule)
+                self.nav_sections.append((heading, rule))
+            nl.addWidget(self._nav_button(key, text, ic))
+        nl.addStretch(1)
+        nav_scroll = QScrollArea()
+        nav_scroll.setObjectName("NavScroll")
+        nav_scroll.setWidgetResizable(True)
+        nav_scroll.setFrameShape(QFrame.NoFrame)
+        nav_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        nav_scroll.setWidget(nav_host)
+        sl.addWidget(nav_scroll, 1)
         for key, text, ic, _ in NAV_BOTTOM:
             sl.addWidget(self._nav_button(key, text, ic))
         sl.addSpacing(8)
@@ -350,6 +375,9 @@ class MainWindow(QMainWindow):
         cl.addWidget(self.stack, 1)
         lay.addWidget(content, 1)
         self.setCentralWidget(central)
+        self.activity = ActivityCenter(central, self.state, self.go)
+        self.activity.changed.connect(self._activity_changed)
+        self._activity_changed(self.activity.count())
         self._apply_sidebar_state(animate=False)
         self._scan_state()
         self.go(self.current)
@@ -390,6 +418,10 @@ class MainWindow(QMainWindow):
             self.brand_logo.setVisible(not self.sidebar_collapsed)
             self.sidebar_who.setVisible(not self.sidebar_collapsed)
             self.sidebar_admin.setVisible(not self.sidebar_collapsed)
+
+        for heading, rule in getattr(self, "nav_sections", []):
+            heading.setVisible(not self.sidebar_collapsed)
+            rule.setVisible(self.sidebar_collapsed)
 
         if self.sidebar_collapsed:
             self.brand_layout.setContentsMargins(18, 2, 18, 14)
@@ -439,7 +471,26 @@ class MainWindow(QMainWindow):
 
     def _scan_state(self) -> None:
         if hasattr(self, "scan_line"):
-            self.scan_line.setVisible(self.state.scanning)
+            busy = self.state.scanning or (hasattr(self, "activity") and self.activity.count() > 0)
+            self.scan_line.setVisible(busy)
+
+    def _activity_changed(self, count: int) -> None:
+        self._scan_state()
+        central = self.centralWidget()
+        if central is not None:
+            central.setProperty("toast_offset", self.activity.pill_height() + 10 if count else 0)
+        for t in self.toasts:
+            try:
+                t.reposition()
+            except RuntimeError:
+                pass
+
+    def _analysis_finished(self, a) -> None:
+        # Tell the user when a deep scan they left running on another page is ready.
+        if self.current in ("drives", "space") or a is not self.state.analysis:
+            return
+        self.show_toast(f"Deep scan of {a.root.path} finished · {human_size(a.root.size)}", "ok",
+                        ("View", lambda: self.go("drives")))
 
     # -------------------------------------------------------------- toasts
     def show_toast(self, text: str, state: str = "ok", action=None) -> None:
@@ -464,6 +515,11 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, e) -> None:
         super().resizeEvent(e)
+        if hasattr(self, "activity"):
+            try:
+                self.activity.reposition()
+            except RuntimeError:
+                pass
         for t in self.toasts:
             try:
                 t.reposition()

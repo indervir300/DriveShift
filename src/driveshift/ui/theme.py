@@ -225,12 +225,24 @@ QPushButton#GameTile[selected="true"], QPushButton#GameTile:pressed {{ backgroun
 QPushButton#GameTile:focus {{ border-color: {p.accent}; }}
 QPushButton#GameTile QLabel {{ background: transparent; }}
 
-/* ---- drives page ---- */
-QFrame#DriveTile {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 8px; }}
-QFrame#DriveTile:hover {{ background: {p.hover}; border-color: {p.border_strong}; }}
-QFrame#DriveTile:focus {{ border-color: {p.accent}; }}
-QFrame#DriveTile[selected="true"] {{ background: {p.active}; border-color: {p.accent}; }}
+/* ---- drives page: borderless like File Explorer, highlight only on hover / selection ---- */
+QFrame#DriveTile {{ background: transparent; border: none; border-radius: 8px; }}
+QFrame#DriveTile:hover {{ background: {p.hover}; }}
+QFrame#DriveTile:focus {{ background: {p.hover}; }}
+QFrame#DriveTile[selected="true"] {{ background: {p.active}; }}
 QFrame#DriveTile QLabel {{ background: transparent; }}
+
+/* ---- background activity ---- */
+QPushButton#ActivityPill {{ background: {p.surface}; border: 1px solid {p.border_strong}; border-radius: 17px;
+    min-height: 34px; max-height: 34px; padding: 0; }}
+QPushButton#ActivityPill:hover {{ background: {p.hover}; }}
+QLabel#ActivityPillText {{ font-weight: 600; background: transparent; }}
+QFrame#ActivityPanel {{ background: {p.surface}; border: 1px solid {p.border_strong}; border-radius: 10px; }}
+QFrame#ActivityPanel QLabel {{ background: transparent; }}
+
+/* ---- sidebar extras ---- */
+QScrollArea#NavScroll, QWidget#NavHost {{ background: transparent; }}
+QFrame#NavRule {{ background: {p.border}; border: none; min-height: 1px; max-height: 1px; margin: 8px 12px; }}
 QTreeWidget#SizeTree {{
     background: {p.surface}; border: 1px solid {p.border}; border-radius: 8px; outline: none;
     selection-background-color: {p.active}; selection-color: {p.text};

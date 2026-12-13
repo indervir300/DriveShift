@@ -514,7 +514,8 @@ class Toast(QFrame):
 
     def reposition(self) -> None:
         host = self.parentWidget()
-        self.move(QPoint(host.width() - self.width() - 20, host.height() - self.height() - 20))
+        offset = int(host.property("toast_offset") or 0)     # room for the activity pill below
+        self.move(QPoint(host.width() - self.width() - 20, host.height() - self.height() - 20 - offset))
 
     def _fade(self, a: float, b: float, then=None) -> None:
         self._anim.stop()

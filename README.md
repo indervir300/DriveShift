@@ -75,8 +75,12 @@ Things that apply everywhere:
   paths) and rollback on failure or cancel. Deleting and measuring never follow links.
 - **Admin rights only when needed:** the app runs as a normal user. An operation that needs admin rights runs
   in an elevated helper after the UAC prompt, and its progress still shows live.
-- **Native-feeling UI:** Windows 11 style, dark and light themes with a matching title bar, Lucide icons, toasts
-  with Undo, and **Ctrl+K** quick jump to any page, action or folder.
+- **Scans keep running while you browse:** every running scan is listed in the **activity panel** in the bottom-right
+  corner, with live progress, a Cancel button per task, Cancel all, and a link to the page that shows the result.
+  A deep scan that finishes while you are on another page shows a toast with a **View** button.
+- **Native-feeling UI:** Windows 11 style, a sidebar grouped into Storage, Tools and Protection, grid or list view
+  on Folders, Games and Drives (remembered per page), dark and light themes with a matching title bar, Lucide
+  icons, toasts with Undo, and **Ctrl+K** quick jump to any page, action or folder.
 - **Data-driven catalog:** you add a program with a few lines of JSON. No code needed.
 
 ## Download and run
@@ -181,7 +185,9 @@ The ground rules:
    analyses (`analysis`, `drive_analyses`), games, watchdog and privacy reports, and generic tool results. It
    exposes signals such as `items_changed`, `analysis_done` and `tool_changed`, and actions such as
    `start_scan()`, `start_analysis(root)`, `move(item)`, `clean(items)` and `run_tool(key, fn, *args)`. Because
-   pages read from it, results survive a page switch and a theme switch.
+   pages read from it, results survive a page switch and a theme switch. `activities()` lists every running
+   task with its progress and cancel callback; the activity panel polls it, so a new background task only needs
+   an entry there (tools started with `run_tool` get one automatically; give them a title in `TOOL_INFO`).
 4. **Pages are disposable views.** Every page subclasses `ui.pages.Page`, which provides a title header, an
    `actions` row, a `body` layout and an optional scroll area. A page connects to state with `self.listen(signal,
    slot)` so `detach()` can disconnect it. Switching the theme rebuilds every page from scratch, so a page must
@@ -243,7 +249,8 @@ DriveShift/
 │  │  └─ winapi.py          ctypes: drives, processes, elevation, Explorer, Recycle Bin
 │  ├─ ui/                   PySide6 interface
 │  │  ├─ app.py             QApplication setup, run_gui()
-│  │  ├─ main_window.py     sidebar (NAV_MAIN / NAV_BOTTOM), page stack, tray, toasts, Ctrl+K palette
+│  │  ├─ main_window.py     sidebar (NAV_MAIN / NAV_SECTIONS / NAV_BOTTOM), page stack, tray, toasts, Ctrl+K palette
+│  │  ├─ activity.py        bottom-right activity pill and panel (reads AppState.activities())
 │  │  ├─ state.py           AppState: shared results, signals, actions
 │  │  ├─ workers.py         QThread workers (scan, analyze, games, generic function) and JobController
 │  │  ├─ pages.py           Page base class + Overview, Folders, Links, Clean up, History, Settings, About
