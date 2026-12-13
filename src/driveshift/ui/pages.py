@@ -19,8 +19,8 @@ from ..core.winapi import is_admin, open_in_explorer, run_elevated
 from . import theme
 from .icons import IconLabel
 from .state import AppState
-from .widgets import (Callout, Card, CategoryIcon, ElidedLabel, EmptyState, SearchField, Segmented, StatusText,
-                      StorageBar, TileGrid, ViewToggle, button, clear_layout, divider, hbox, label, page_header, vbox)
+from .widgets import (Callout, Card, CategoryIcon, MiniRing, ElidedLabel, EmptyState, SearchField, Segmented, StatusText,
+                      TileGrid, ViewToggle, button, clear_layout, divider, hbox, label, page_header, vbox)
 
 SMALL = 50 * 1024 * 1024
 RISK_TEXT = {
@@ -203,29 +203,26 @@ class FolderTile(QFrame):
         head.addLayout(names, 1)
         lay.addLayout(head)
         lay.addStretch(1)
-        # size and growth
-        size_row = hbox(label(human_size(item.size) if measured else "Measuring…", "metric" if measured else "caption"),
-                        None, spacing=6)
+        # size and growth on the left, share of the listed total as a ring on the right
+        text, st = item_status(item)
+        color = {"info": pal.accent, "ok": pal.success, "danger": pal.danger}.get(st, other_used_color())
+        figures = vbox(label(human_size(item.size) if measured else "Measuring…", "metric" if measured else "caption"),
+                       spacing=2)
         if grew and measured:
             g = label(("▲ " if grew > 0 else "▼ ") + human_size(abs(grew)), "caption")
             g.setToolTip("Change since the scan about a day ago")
             if grew >= 100 * 1024 * 1024:
                 g.setStyleSheet(f"color: {pal.warning};")
-            size_row.addWidget(g, 0, Qt.AlignBottom)
-        lay.addLayout(size_row)
-        text, st = item_status(item)
-        color = {"info": pal.accent, "ok": pal.success, "danger": pal.danger}.get(st, other_used_color())
-        bar = StorageBar(6)
-        bar.set_segments([(item.size if measured else 0, color)], max(largest, 1))
-        lay.addSpacing(2)
-        lay.addWidget(bar)
-        lay.addSpacing(2)
-        foot = hbox(StatusText(text, st), None, spacing=6)
+            figures.addWidget(g)
+        figures.addWidget(StatusText(text, st))
+        size_row = hbox(spacing=10)
+        size_row.addLayout(figures, 1)
         if measured and total:
-            share = label(f"{item.size * 100 / total:.0f}% of listed", "caption")
-            share.setToolTip("Share of the total size of the folders listed")
-            foot.addWidget(share)
-        lay.addLayout(foot)
+            ring = MiniRing(52)
+            ring.set_share(item.size / total, color)
+            size_row.addWidget(ring, 0, Qt.AlignBottom)
+            self.setToolTip(self.toolTip() + f"\n{item.size * 100 / total:.1f}% of the folders listed")
+        lay.addLayout(size_row)
         for child in self.findChildren(QWidget):
             child.setAttribute(Qt.WA_TransparentForMouseEvents)
 

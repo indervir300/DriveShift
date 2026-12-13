@@ -184,6 +184,50 @@ class StorageBar(QWidget):
             x += w
 
 
+class MiniRing(QWidget):
+    """Small donut chart for one share (0..1), with the percentage in the middle. Used instead of a linear bar
+    wherever a row or tile shows "how much of the whole" something is."""
+
+    def __init__(self, size: int = 44, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(size, size)
+        self.share = 0.0
+        self.color = theme.current().accent
+        self.text = ""
+
+    def set_share(self, share: float, color: str | None = None, text: str | None = None) -> None:
+        self.share = max(0.0, min(1.0, share))
+        if color:
+            self.color = color
+        pct = self.share * 100
+        self.text = text if text is not None else ("<1%" if 0 < pct < 1 else f"{pct:.0f}%")
+        self.setToolTip(self.toolTip() or f"{pct:.1f}%")
+        self.update()
+
+    def paintEvent(self, _):
+        p = theme.current()
+        qp = QPainter(self)
+        qp.setRenderHint(QPainter.Antialiasing)
+        size = min(self.width(), self.height())
+        thick = max(3.0, size / 9)
+        rect = QRectF(thick / 2 + 1, thick / 2 + 1, size - thick - 2, size - thick - 2)
+        pen = QPen(QColor(p.track), thick)
+        qp.setPen(pen)
+        qp.drawEllipse(rect)
+        if self.share > 0:
+            pen.setColor(QColor(self.color))
+            pen.setCapStyle(Qt.RoundCap)
+            qp.setPen(pen)
+            qp.drawArc(rect, 90 * 16, -max(int(self.share * 360 * 16), 16 * 6))
+        if self.text:
+            font = qp.font()
+            font.setPixelSize(max(9, int(size * 0.26)))
+            font.setBold(True)
+            qp.setFont(font)
+            qp.setPen(QColor(p.text))
+            qp.drawText(QRectF(0, 0, size, size), Qt.AlignCenter, self.text)
+
+
 class Spinner(QWidget):
     def __init__(self, size: int = 16, parent=None):
         super().__init__(parent)

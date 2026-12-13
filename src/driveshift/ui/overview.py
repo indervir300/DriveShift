@@ -21,7 +21,7 @@ from . import theme
 from .icons import IconLabel
 from .pages import Page, other_used_color
 from .state import AppState
-from .widgets import (Card, CategoryIcon, ElidedLabel, StorageBar, TileGrid, button, clear_layout, divider, hbox,
+from .widgets import (Card, CategoryIcon, ElidedLabel, MiniRing, StorageBar, TileGrid, button, clear_layout, divider, hbox,
                       label, vbox)
 
 
@@ -480,20 +480,21 @@ class DashboardPage(Page):
             self.free_rows.addWidget(label("Measuring..." if self.state.scanning else
                                            "Nothing to free right now. Nice and tidy.", "secondary"))
             return
-        biggest = max(r[3] for r in rows)
         hues = [p.accent, p.success, p.warning, "#a78bfa"]
         for i, (ic, title, desc, size, page, cta) in enumerate(sorted(rows, key=lambda r: -r[3])):
             row = QFrame()
             row.setObjectName("Row")
             lay = QHBoxLayout(row)
             lay.setContentsMargins(4, 8, 4, 8)
-            lay.setSpacing(12)
+            lay.setSpacing(14)
             color = hues[i % len(hues)]
-            lay.addWidget(_badge_icon(ic, color, 36))
-            bar = StorageBar(5)
-            bar.set_segments([(size, color)], biggest)
-            lay.addLayout(vbox(hbox(label(title, "strong"), None, label(human_size(size), "size")),
-                               ElidedLabel(desc, "caption", Qt.ElideRight), bar, spacing=4), 1)
+            ring = MiniRing(46)
+            ring.setToolTip(f"{size / total:.0%} of the space you can free")
+            ring.set_share(size / total, color)
+            lay.addWidget(ring)
+            lay.addLayout(vbox(hbox(IconLabel(ic, color, 15), label(title, "strong"), None, spacing=8),
+                               ElidedLabel(desc, "caption", Qt.ElideRight), spacing=3), 1)
+            lay.addWidget(label(human_size(size), "size"), 0, Qt.AlignVCenter)
             go = button(cta, "arrow-right", "ghost")
             go.setFixedWidth(104)
             go.clicked.connect(lambda _=False, pg=page: self.state.navigate.emit(pg))
@@ -565,27 +566,39 @@ class DashboardPage(Page):
             self.top_list.addWidget(label("Measuring folders..." if self.state.scanning else "No large folders found.",
                                           "secondary"))
             return
-        largest = top[0].size
+        sysd = next((d for d in list_drives() if d.is_system), None)
+        used = sysd.used if sysd else sum(i.size for i in top)
         for i, it in enumerate(top):
             if i:
                 self.top_list.addWidget(divider())
-            self.top_list.addWidget(self._top_row(it, largest))
+            self.top_list.addWidget(self._top_row(it, used))
 
-    def _top_row(self, it: ScanItem, largest: int) -> QWidget:
+    def _top_row(self, it: ScanItem, used: int) -> QWidget:
         row = QFrame()
         row.setObjectName("Row")
         lay = QHBoxLayout(row)
         lay.setContentsMargins(20, 10, 20, 10)
         lay.setSpacing(12)
         lay.addWidget(CategoryIcon(it.entry.category if it.entry else ""))
-        bar = StorageBar(4)
-        bar.set_segments([(it.size, theme.current().accent)], max(largest, 1))
-        lay.addLayout(vbox(hbox(label(it.name, "strong"), None, label(human_size(it.size), "size")),
-                           ElidedLabel(it.path, "caption"), bar, spacing=3), 1)
+        lay.addLayout(vbox(label(it.name, "strong"), ElidedLabel(it.path, "caption"), spacing=2), 1)
+        ring = MiniRing(40)
+        ring.setToolTip(f"{it.size / max(used, 1):.1%} of the used space on the system drive")
+        ring.set_share(it.size / max(used, 1), theme.current().accent)
+        lay.addWidget(ring)
+        size = label(human_size(it.size), "size")
+        size.setMinimumWidth(64)
+        size.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        lay.addWidget(size)
         if not it.entry or it.entry.move:
             mv = button("Move")
+            mv.setFixedWidth(72)
             mv.clicked.connect(lambda _=False, i=it: self.state.move(i))
             lay.addWidget(mv)
+        else:
+            spacer = QWidget()
+            spacer.setFixedWidth(72)
+            spacer.setToolTip("This folder should not be moved; it can be cleaned instead")
+            lay.addWidget(spacer)
         return row
 
     def _refresh_drives(self) -> None:
@@ -593,13 +606,15 @@ class DashboardPage(Page):
         clear_layout(self.drive_list)
         for d in list_drives():
             ratio = d.used / d.total if d.total else 0
-            color = p.danger if ratio > 0.9 else p.accent if d.is_system else other_used_color()
-            bar = StorageBar(6)
-            bar.set_segments([(d.used, color)], d.total)
+            color = p.danger if ratio > 0.9 else p.warning if ratio > 0.8 else p.accent if d.is_system \
+                else other_used_color()
+            ring = MiniRing(48)
+            ring.setToolTip(f"{ratio:.0%} used")
+            ring.set_share(ratio, color)
             name = label(f"{d.letter}  {d.label or d.type_name.title()}", "strong")
-            self.drive_list.addLayout(vbox(hbox(name, None, label(f"{ratio:.0%} used", "caption")), bar,
-                                           label(f"{human_size(d.free)} free of {human_size(d.total)}", "caption"),
-                                           spacing=6))
+            self.drive_list.addLayout(hbox(ring, vbox(name, label(f"{human_size(d.free)} free of "
+                                                                  f"{human_size(d.total)}", "caption"), spacing=2),
+                                           None, spacing=14))
 
     def _refresh_recent(self) -> None:
         clear_layout(self.recent_list)
