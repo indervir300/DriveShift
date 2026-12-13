@@ -303,7 +303,14 @@ class EmptyState(QWidget):
             self.description = label(text, "secondary", wrap=True)
             self.description.setAlignment(Qt.AlignCenter)
             self.description.setMaximumWidth(420)
-            lay.addWidget(self.description, 0, Qt.AlignHCenter)
+            # centred by stretches rather than an alignment flag, so the label gets a real width and wraps to
+            # as many lines as it needs instead of being cut off
+            self.description.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+            row = QHBoxLayout()
+            row.addStretch(1)
+            row.addWidget(self.description, 100)
+            row.addStretch(1)
+            lay.addLayout(row)
         if action:
             lay.addSpacing(8)
             lay.addWidget(action, 0, Qt.AlignHCenter)

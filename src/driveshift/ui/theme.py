@@ -128,6 +128,7 @@ QFrame#HeroCard {{ border: 1px solid {p.border}; border-radius: 14px;
 QFrame#HeroCard QLabel {{ background: transparent; }}
 QFrame#StatChip {{ background: {p.hover}; border: 1px solid {p.border}; border-radius: 10px; }}
 QFrame#StatChip QLabel {{ background: transparent; }}
+QFrame#SettingRow {{ background: transparent; border: none; }}
 QFrame#Divider {{ background: {p.border}; border: none; max-height: 1px; min-height: 1px; }}
 QFrame#Row {{ background: transparent; border: none; border-radius: 6px; }}
 QFrame#Row:hover {{ background: {p.hover}; }}

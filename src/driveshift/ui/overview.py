@@ -9,8 +9,7 @@ from __future__ import annotations
 import os
 import time
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QComboBox, QFrame, QHBoxLayout, QMessageBox, QVBoxLayout, QWidget
 
 from ..core import firewall, insights, scanner, snapshots, watchdog
@@ -21,178 +20,9 @@ from . import theme
 from .icons import IconLabel
 from .pages import Page, other_used_color
 from .state import AppState
+from .design import RingGauge, Sparkline, action_tile, badge_icon, greeting as _greeting, stat_tile
 from .widgets import (Card, CategoryIcon, ElidedLabel, MiniRing, Segmented, StorageBar, TileGrid, button, clear_layout, divider, hbox,
                       label, vbox)
-
-
-def _tint(color: str, alpha: int) -> str:
-    c = QColor(color)
-    c.setAlpha(alpha)
-    return c.name(QColor.HexArgb)
-
-
-def _badge_icon(icon_name: str, color: str, size: int = 36) -> QFrame:
-    """A rounded square tinted with *color*, holding the icon in that colour."""
-    box = QFrame()
-    box.setFixedSize(size, size)
-    box.setStyleSheet(f"background: {_tint(color, 38)}; border-radius: {size // 3}px; border: none;")
-    lay = QHBoxLayout(box)
-    lay.setContentsMargins(0, 0, 0, 0)
-    lay.addWidget(IconLabel(icon_name, color, size // 2), 0, Qt.AlignCenter)
-    return box
-
-
-def _greeting() -> str:
-    hour = time.localtime().tm_hour
-    part = "Good morning" if 5 <= hour < 12 else "Good afternoon" if hour < 18 else "Good evening"
-    return f"{part}  ·  {time.strftime('%A %d %B').replace(' 0', ' ')}"
-
-
-# ------------------------------------------------------------------ painted widgets
-class RingGauge(QWidget):
-    """Donut showing a share, with the figure and a caption in the middle."""
-
-    def __init__(self, size: int = 148, parent=None):
-        super().__init__(parent)
-        self.setFixedSize(size, size)
-        self.value = 0.0
-        self.text = "—"
-        self.caption = ""
-        self.color = theme.current().accent
-
-    def set(self, value: float, text: str, caption: str, color: str) -> None:
-        self.value, self.text, self.caption, self.color = max(0.0, min(1.0, value)), text, caption, color
-        self.update()
-
-    def paintEvent(self, _):
-        p = theme.current()
-        qp = QPainter(self)
-        qp.setRenderHint(QPainter.Antialiasing)
-        width = 12
-        rect = QRectF(width / 2 + 2, width / 2 + 2, self.width() - width - 4, self.height() - width - 4)
-        pen = QPen(QColor(p.track), width)
-        pen.setCapStyle(Qt.RoundCap)
-        qp.setPen(pen)
-        qp.drawArc(rect, 0, 360 * 16)
-        if self.value > 0:
-            pen.setColor(QColor(self.color))
-            qp.setPen(pen)
-            qp.drawArc(rect, 90 * 16, -int(self.value * 360 * 16))
-        qp.setPen(QColor(p.text))
-        font = QFont(self.font())
-        font.setPixelSize(30)
-        font.setWeight(QFont.DemiBold)
-        qp.setFont(font)
-        top = QRectF(0, self.height() / 2 - 26, self.width(), 36)
-        qp.drawText(top, Qt.AlignCenter, self.text)
-        font.setPixelSize(12)
-        font.setWeight(QFont.Normal)
-        qp.setFont(font)
-        qp.setPen(QColor(p.text2))
-        qp.drawText(QRectF(0, self.height() / 2 + 10, self.width(), 18), Qt.AlignCenter, self.caption)
-
-
-class Sparkline(QWidget):
-    """Small area chart of free space over time."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setMinimumSize(180, 64)
-        self.points: list[tuple[float, int]] = []
-
-    def set_points(self, points: list[tuple[float, int]]) -> None:
-        self.points = points[-60:]
-        self.update()
-
-    def paintEvent(self, _):
-        p = theme.current()
-        qp = QPainter(self)
-        qp.setRenderHint(QPainter.Antialiasing)
-        w, h = self.width(), self.height()
-        if len(self.points) < 2:
-            qp.setPen(QColor(p.text3))
-            qp.drawText(QRectF(0, 0, w, h), Qt.AlignCenter | Qt.TextWordWrap,
-                        "The trend appears after a few saved scans.")
-            return
-        t0, t1 = self.points[0][0], self.points[-1][0]
-        values = [v for _, v in self.points]
-        lo, hi = min(values), max(values)
-        span = (hi - lo) or max(hi * 0.02, 1)
-        lo -= span * 0.15
-        hi += span * 0.15
-        pts = [QPointF(4 + (t - t0) / max(t1 - t0, 1) * (w - 8), 4 + (1 - (v - lo) / (hi - lo)) * (h - 8))
-               for t, v in self.points]
-        line = QPainterPath(pts[0])
-        for pt in pts[1:]:
-            line.lineTo(pt)
-        area = QPainterPath(line)
-        area.lineTo(pts[-1].x(), h)
-        area.lineTo(pts[0].x(), h)
-        area.closeSubpath()
-        grad = QLinearGradient(0, 0, 0, h)
-        grad.setColorAt(0, QColor(_tint(p.accent, 90)))
-        grad.setColorAt(1, QColor(_tint(p.accent, 0)))
-        qp.fillPath(area, grad)
-        pen = QPen(QColor(p.accent), 2)
-        pen.setJoinStyle(Qt.RoundJoin)
-        qp.setPen(pen)
-        qp.drawPath(line)
-        qp.setBrush(QColor(p.accent))
-        qp.drawEllipse(pts[-1], 3.5, 3.5)
-
-
-# ------------------------------------------------------------------ clickable tiles
-class _Clickable(QFrame):
-    clicked = Signal()
-
-    def __init__(self, name: str = "Tile"):
-        super().__init__()
-        self.setObjectName(name)
-        self.setCursor(Qt.PointingHandCursor)
-
-    def finish(self):
-        for child in self.findChildren(QWidget):
-            child.setAttribute(Qt.WA_TransparentForMouseEvents)
-
-    def mouseReleaseEvent(self, e):
-        if e.button() == Qt.LeftButton and self.rect().contains(e.position().toPoint()):
-            self.clicked.emit()
-        super().mouseReleaseEvent(e)
-
-
-def stat_tile(icon_name: str, caption: str, value: str, sub: str, state: str = "muted") -> _Clickable:
-    tile = _Clickable()
-    tile.setFixedHeight(118)
-    lay = QVBoxLayout(tile)
-    lay.setContentsMargins(16, 14, 16, 14)
-    lay.setSpacing(4)
-    color = theme.state_color(state) if state != "muted" else theme.current().text2
-    head = hbox(_badge_icon(icon_name, color, 30), ElidedLabel(caption, "label", Qt.ElideRight), spacing=10)
-    head.setStretch(1, 1)
-    lay.addLayout(head)
-    lay.addStretch(1)
-    v = ElidedLabel(value, "metric", Qt.ElideRight)
-    if state in ("warn", "danger"):
-        v.setStyleSheet(f"color: {theme.state_color(state)};")
-    lay.addWidget(v)
-    lay.addWidget(ElidedLabel(sub, "caption", Qt.ElideRight))
-    tile.setToolTip(f"{caption}: {value}\n{sub}")
-    tile.finish()
-    return tile
-
-
-def action_tile(icon_name: str, title: str, sub: str) -> _Clickable:
-    tile = _Clickable()
-    tile.setFixedHeight(64)
-    lay = QHBoxLayout(tile)
-    lay.setContentsMargins(12, 10, 12, 10)
-    lay.setSpacing(10)
-    lay.addWidget(_badge_icon(icon_name, theme.current().accent_text, 34))
-    lay.addLayout(vbox(ElidedLabel(title, "strong", Qt.ElideRight), ElidedLabel(sub, "caption", Qt.ElideRight),
-                       spacing=1), 1)
-    tile.setToolTip(f"{title}\n{sub}")
-    tile.finish()
-    return tile
 
 
 # ------------------------------------------------------------------ page
@@ -647,7 +477,7 @@ class DashboardPage(Page):
     def _set_stat(self, stat, value: str, state: str = "muted", tip: str = "") -> None:
         holder, icon_name, v = stat
         clear_layout(holder)
-        holder.addWidget(_badge_icon(icon_name, theme.state_color(state) if state != "muted"
+        holder.addWidget(badge_icon(icon_name, theme.state_color(state) if state != "muted"
                                      else theme.current().text2, 30))
         v.setText(value)
         v.setToolTip(tip or value)

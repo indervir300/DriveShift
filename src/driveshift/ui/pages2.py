@@ -7,23 +7,24 @@ import time
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QFrame, QHBoxLayout, QMenu, QMessageBox, QProgressBar, QPushButton,
-                               QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QMenu, QMessageBox, QPushButton, QScrollArea, QVBoxLayout,
+                               QWidget)
 
 from ..core import analyzer, games, insights, scanner
 from ..core.catalog import CatalogEntry
 from ..core.fsutil import human_size
 from ..core.scanner import ScanItem
-from ..core.winapi import empty_recycle_bin, is_admin, list_drives, open_in_explorer, open_uri, system_drive
+from ..core.winapi import empty_recycle_bin, is_admin, open_in_explorer, open_uri, system_drive
 from . import theme
 from .game_artwork import GameArtwork, clear_artwork_cache
 from .icons import IconLabel
 from .pages import Page
+from .design import PageHero
 from .inspection_page import InspectPanel
 from .sections import Entry, Section, TabSet
 from .state import AppState
 from .treemap import HUES, Treemap
-from .widgets import (Callout, Card, CategoryIcon, ElidedLabel, EmptyState, SearchField, Segmented, Spinner, StatusText,
+from .widgets import (Callout, Card, CategoryIcon, ElidedLabel, EmptyState, SearchField, Segmented, StatusText,
                       TileGrid, ViewToggle, button, clear_layout, divider, hbox, label, vbox)
 
 
@@ -41,17 +42,6 @@ def _list_holder() -> tuple[QWidget, QVBoxLayout]:
     lay.setContentsMargins(0, 4, 4, 4)
     lay.setSpacing(2)
     return holder, lay
-
-
-def _metric(row: QHBoxLayout, caption: str):
-    card = Card((14, 12, 14, 12), 4)
-    card.add(ElidedLabel(caption, "label", Qt.ElideRight))
-    value = ElidedLabel("—", "value", Qt.ElideRight)
-    card.add(value)
-    sub = ElidedLabel("", "caption", Qt.ElideRight)
-    card.add(sub)
-    row.addWidget(card, 1)
-    return value, sub
 
 
 def _icon_btn(icon_name: str, tip: str, fn) -> QWidget:
@@ -155,15 +145,9 @@ class GamesPage(Page):
         self.scan_btn = button("Rescan", "refresh")
         self.scan_btn.clicked.connect(self.start)
         self.actions.addWidget(self.scan_btn)
-        row = QHBoxLayout()
-        row.setSpacing(16)
-        self.m_games = _metric(row, "Installed games")
-        self.m_sys = _metric(row, "System drive")
-        self.m_data = _metric(row, "Hidden data")
-        self.m_clean = _metric(row, "Safe to clean")
-        self.body.addLayout(row)
-        self.libs = label("", "secondary", wrap=True)
-        self.body.addWidget(self.libs)
+        self.hero = PageHero("cat-game-dev")
+        self.hero.set_text("Looking for games...", "", "info")
+        self.body.addWidget(self.hero)
 
         split = QHBoxLayout()
         split.setSpacing(16)
@@ -303,18 +287,25 @@ class GamesPage(Page):
         self.rows.addStretch(1)
         on_sys = [g for g in gl if g.on_system]
         total = sum(g.size or g.reported_size for g in gl)
-        self.m_games[0].setText(str(len(gl)))
-        self.m_games[1].setText(f"{human_size(total)} installed")
-        self.m_sys[0].setText(human_size(sum(g.size or g.reported_size for g in on_sys)))
-        self.m_sys[1].setText(f"{len(on_sys)} {'game' if len(on_sys) == 1 else 'games'}")
+        sys_size = sum(g.size or g.reported_size for g in on_sys)
         data = sum(g.data_size for g in gl) + sum(o.size for o in res.orphans)
-        self.m_data[0].setText(human_size(data))
-        self.m_data[1].setText("Saves, caches, mods")
-        self.m_clean[0].setText(human_size(sum(g.cleanable_size for g in gl)))
-        self.m_clean[1].setText("Caches and logs")
-        libs = [f"{l.launcher}: {l.path} ({l.games})" for l in res.libraries]
+        cleanable = sum(g.cleanable_size for g in gl)
         launchers = ", ".join(res.launchers) or "none"
-        self.libs.setText(f"Launchers found: {launchers}" + ("   ·   Libraries: " + "   ".join(libs) if libs else ""))
+        libs = [f"{l.launcher}: {l.path} ({l.games})" for l in res.libraries]
+        self.hero.set_text(f"{len(gl)} game{'' if len(gl) == 1 else 's'} · {human_size(total)} installed" if gl
+                           else "No installed games found", f"Launchers found: {launchers}", "info" if gl else "muted")
+        self.hero.detail.setToolTip("\n".join(libs))
+        self.hero.set_chips([
+            ("drive", "On the system drive", f"{human_size(sys_size)} · {len(on_sys)} game(s)" if on_sys else "None",
+             "warn" if sys_size > 50 * 1024 ** 3 else "info"),
+            ("database", "Hidden data", human_size(data) if data >= 1024 ** 2 else "None", "info" if data else "muted",
+             "Saves, shader caches, mods and logs outside the install folder"),
+            ("trash", "Safe to clean", human_size(cleanable) if cleanable >= 1024 ** 2 else "None",
+             "ok" if cleanable >= 1024 ** 2 else "muted",
+             "Shader caches and logs that games rebuild"),
+            ("inbox", "Left by uninstalled games", f"{human_size(sum(o.size for o in res.orphans))} · "
+             f"{len(res.orphans)}" if res.orphans else "None", "warn" if res.orphans else "ok"),
+        ])
         self._inspect(sel)
 
     def _orphan_row(self, o: games.GameData) -> QWidget:
@@ -602,10 +593,11 @@ class SystemPage(Page):
         self.refresh_btn = button("Refresh", "refresh")
         self.refresh_btn.clicked.connect(self.start)
         self.actions.addWidget(self.refresh_btn)
+        self.summary = PageHero("eye-off")
+        self.summary.set_text("Measuring hidden system space...", "", "info")
+        self.body.addWidget(self.summary)
         self.tabs = TabSet(self.body, state.settings, "system", SYSTEM_TABS, plain={"leftovers"})
         self.tabs.mode_changed.connect(lambda _m: self._render())
-        self.summary = Callout("Measuring hidden system space...", "info", "eye-off")
-        self.tabs.layout("hidden").addWidget(self.summary)
         self.tabs.layout("leftovers").addWidget(InspectPanel(self, ["leftovers"], min_height=560), 1)
         self.s_hidden = Section(self.tabs.layout("hidden"), "Hidden system space",
                                 "Recycle Bin, hibernation and page files, old Windows installs, crash dumps, update "
@@ -617,6 +609,7 @@ class SystemPage(Page):
                                  mode=self.tabs.mode, min_tile=260)
         self.body.addStretch(1)
         self.show_empty = False
+        self.listen(state.tool_changed, lambda key: self._hero() if key.startswith("leftovers") else None)
         self.listen(state.insights_done, self._got_insights)
         self.listen(state.hidden_done, self._got_hidden)
         self.listen(state.operation_done, self._after_op)
@@ -667,7 +660,7 @@ class SystemPage(Page):
         text = f"<b>{human_size(total)}</b> found in places Windows normally hides."
         if unread and not is_admin():
             text += f" {unread} location(s) can only be measured as administrator (Settings > Restart as administrator)."
-        self.summary.set(text, "info", "eye-off")
+        self._hero_text = text
         self._render_hidden()
 
     def _toggle_empty(self):
@@ -718,7 +711,34 @@ class SystemPage(Page):
                 items[0].size = ins.size
             self.state.clean(items)
 
+    def _hero(self, *_):
+        ins = self.state.insights or []
+        reclaim = [i for i in ins if i.action in (insights.CLEAN, insights.RECYCLE, insights.COMMAND) and i.size]
+        managed = sum(i.size for i in ins if i.size and i not in reclaim)
+        hidden = self.state.hidden
+        report = self.state.tool_results.get("leftovers-auto")
+        leftovers = len(report.rows) if report is not None and hasattr(report, "rows") else None
+        total = sum(i.size for i in reclaim)
+        if self.state.insights is None:
+            self.summary.set_text("Measuring hidden system space...", "", "info")
+        else:
+            detail = getattr(self, "_hero_text", "").replace("<b>", "").replace("</b>", "")
+            self.summary.set_text(f"{human_size(total)} can be reclaimed from places Windows hides" if total
+                                  else "Nothing to reclaim in hidden places", detail, "warn" if total else "ok")
+        self.summary.set_chips([
+            ("trash", "Reclaimable", human_size(total) if total else "None", "warn" if total else "ok",
+             f"{len(reclaim)} place(s) with a safe way to free space"),
+            ("shield", "Managed by Windows", human_size(managed) if managed else "—", "muted",
+             "Space Windows manages itself (restore points, WinSxS, …)"),
+            ("database", "Heavy app data", (f"{human_size(sum(d.size for d in hidden))} · {len(hidden)}"
+                                            if hidden else "None") if hidden is not None else "Measuring…",
+             "info" if hidden else "muted"),
+            ("inbox", "App leftovers", str(leftovers) if leftovers is not None else "Not checked",
+             "warn" if leftovers else "ok" if leftovers == 0 else "muted"),
+        ])
+
     def _render_hidden(self):
+        self._hero()
         items = self.state.hidden
         if items is None:
             return

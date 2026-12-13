@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import time
 
-from PySide6.QtCore import Qt
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QInputDialog, QMessageBox, QVBoxLayout,
                                QWidget)
@@ -14,10 +13,11 @@ from ..core import health, scanner, storage_tools
 from ..core.catalog import CatalogEntry
 from ..core.fsutil import human_size
 from ..core.winapi import open_in_explorer
+from .design import PageHero
 from .inspection_page import InspectPanel
 from .pages import Page
 from .sections import Entry, Section, TabSet
-from .widgets import (Callout, Card, ElidedLabel, StorageBar, button, clear_layout, divider, hbox, label)
+from .widgets import (Card, ElidedLabel, StorageBar, button, clear_layout, divider, hbox, label)
 from . import theme
 
 
@@ -128,13 +128,11 @@ class HealthPage(_CardTabs):
         export.clicked.connect(self._export_report)
         self.h_extras = (copy, export)
         lay.addLayout(hbox(self.h_checked, None, copy, export, self.h_run, spacing=8))
-        self.h_note = Callout("", "info", "activity")
+        self.h_note = PageHero("activity")
         lay.addWidget(self.h_note)
-        tiles = QHBoxLayout()
-        tiles.setSpacing(16)
-        self.h_tiles = {key: self._tile(tiles, caption) for key, caption in (
-            ("disks", "Drives"), ("memory", "Memory in use"), ("battery", "Battery"), ("events", "Crashes · 7 days"))}
-        lay.addLayout(tiles)
+        self.h_tiles = {"disks": ("drive", "Drives"), "memory": ("database", "Memory in use"),
+                        "battery": ("power", "Battery"), "events": ("alert", "Crashes · 7 days")}
+        self._chip_values: dict = {}
         mode = lambda: "list"
         self.h_disks = Section(lay, "Drives", "What each physical drive reports about itself (S.M.A.R.T.).", mode=mode)
         self.h_battery = Section(lay, "Battery", "How much charge the battery still holds compared with when it was "
@@ -145,22 +143,10 @@ class HealthPage(_CardTabs):
                               "or repeated entries slow terminals down and can start the wrong program.", mode=mode)
         return host
 
-    @staticmethod
-    def _tile(row, caption):
-        card = Card((18, 14, 18, 14), 4)
-        card.add(ElidedLabel(caption, "label", Qt.ElideRight))
-        value = label("—", "value")
-        card.add(value)
-        sub = ElidedLabel("", "caption", Qt.ElideRight)
-        card.add(sub)
-        row.addWidget(card, 1)
-        return value, sub
-
     def _set_tile(self, key, value, sub, state="ok"):
-        v, s = self.h_tiles[key]
-        v.setText(value)
-        v.setStyleSheet(f"color: {theme.state_color(state)};" if state in ("warn", "danger") else "")
-        s.setText(sub)
+        icon_name, caption = self.h_tiles[key]
+        self._chip_values[key] = (icon_name, caption, value, state if value != "—" else "muted", sub or value)
+        self.h_note.set_chips([self._chip_values[k] for k in self.h_tiles if k in self._chip_values])
 
     def _render_health(self):
         if not hasattr(self, "h_tiles"):
@@ -178,12 +164,12 @@ class HealthPage(_CardTabs):
         for sec in sections:
             sec.clear()
         if busy:
-            self.h_note.set("Checking drives, memory, battery and recent crashes. This takes a few seconds.", "info",
+            self.h_note.set("<b>Checking…</b> Drives, memory, battery and recent crashes. This takes a few seconds.", "info",
                             "activity")
         elif error:
-            self.h_note.set(f"The checks could not finish · {error}", "warn", "alert")
+            self.h_note.set(f"<b>The checks could not finish.</b> {error}", "warn", "alert")
         elif not data:
-            self.h_note.set("Nothing checked yet. <b>Run checks</b> reads what Windows already records; it changes "
+            self.h_note.set("<b>Not checked yet.</b> Run checks reads what Windows already records; it changes "
                             "nothing.", "info", "activity")
         if not data:
             for key in self.h_tiles:
@@ -359,6 +345,39 @@ class ProjectsPage(_CardTabs):
         super().__init__(state, "Projects", "Find rebuildable build output and caches inside a code project, and see "
                                             "where a project spends its space.",
                          {"footprint": lambda page: InspectPanel(page, ["footprint"], min_height=560)})
+        self.hero = PageHero("code")
+        self.body.insertWidget(1, self.hero)
+        self._hero()
+
+    def _tool_changed(self, key):
+        super()._tool_changed(key)
+        if key == "projects":
+            self._hero()
+
+    def _hero(self) -> None:
+        result = self.state.tool_results.get("projects")
+        if self.state.tool_running("projects"):
+            self.hero.set_text("Scanning the project...", "", "info")
+            self.hero.set_chips([])
+            return
+        if not result:
+            self.hero.set_text("Choose a code project to inspect",
+                               "DriveShift recognises build output and caches of Node, Rust, .NET, Python, Java, "
+                               "Unreal, Unity and more. Nothing is deleted without asking.", "muted")
+            self.hero.set_chips([])
+            return
+        root, outputs = result
+        total = sum(o.size for o in outputs)
+        types = sorted({o.project_type for o in outputs})
+        biggest = max(outputs, key=lambda o: o.size, default=None)
+        self.hero.set_text(f"{human_size(total)} of rebuildable output" if total else "Nothing rebuildable found",
+                           root, "info" if total else "ok")
+        self.hero.set_chips([
+            ("folder", "Output folders", str(len(outputs)), "info" if outputs else "muted"),
+            ("trending-up", "Largest", f"{os.path.relpath(biggest.path, root)} · {human_size(biggest.size)}"
+             if biggest else "—", "warn" if biggest and biggest.size > 1024 ** 3 else "info"),
+            ("code", "Project types", ", ".join(types) or "—", "info" if types else "muted"),
+        ])
 
     def _projects(self, card):
         busy = self.state.tool_running("projects")

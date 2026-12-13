@@ -17,7 +17,7 @@ from ..core.fsutil import human_size
 from ..core.scanner import ScanItem
 from ..core.winapi import is_admin, open_in_explorer, run_elevated
 from . import theme
-from .icons import IconLabel
+from .design import PageHero, badge_icon
 from .state import AppState
 from .widgets import (Callout, Card, CategoryIcon, MiniRing, ElidedLabel, EmptyState, SearchField, Segmented, StatusText,
                       TileGrid, ViewToggle, button, clear_layout, divider, hbox, label, page_header, vbox)
@@ -337,6 +337,8 @@ class ScanPage(Page):
         self.scan_btn.clicked.connect(state.start_scan)
         self.actions.addWidget(self.scan_btn)
 
+        self.hero = PageHero("folder", compact=True)
+        self.body.addWidget(self.hero)
         bar = QHBoxLayout()
         bar.setSpacing(10)
         self.search = SearchField("Search folders")
@@ -404,6 +406,27 @@ class ScanPage(Page):
         self.listen(state.scan_finished, self._scan_state)
         self.listen(state.folder_requested, self._focus_folder)
         self._scan_state()
+
+    def _hero(self) -> None:
+        t = self.state.totals()
+        growing = [d for d in self.state.growth.values() if d >= 100 * 1024 * 1024]
+        if self.state.scanning and not t["movable"]:
+            self.hero.set_text("Measuring folders...", "", "info")
+        elif t["movable"]:
+            self.hero.set_text(f"{human_size(t['movable'])} can move off the system drive",
+                               f"{t['movable_count']} folder(s). Each move leaves a link, so programs keep working.",
+                               "info")
+        else:
+            self.hero.set_text("Nothing left to move", "Your system drive holds no large movable folders.", "ok")
+        self.hero.set_chips([
+            ("link", "Moved off", human_size(t["moved"]) if t["moved"] else "None",
+             "danger" if t["broken"] else "ok" if t["moved"] else "muted",
+             f"{t['moved_count']} folder(s)" + (f", {t['broken']} broken link(s)" if t["broken"] else "")),
+            ("trash", "Rebuildable", human_size(t["cleanable"]) if t["cleanable"] else "None", "info",
+             "Caches programs rebuild by themselves"),
+            ("trending-up", "Growing fast", f"{len(growing)} folder(s)" if growing else "None",
+             "warn" if growing else "ok", "Grew 100 MB or more since about a day ago"),
+        ])
 
     def _focus_folder(self, path: str) -> None:
         self.selected = os.path.normcase(path)
@@ -513,6 +536,7 @@ class ScanPage(Page):
         self.rows.addStretch(1)
         total = sum(i.size for i in items)
         self.summary.setText(f"{len(items)} folders  ·  {human_size(total)}")
+        self._hero()
         sel = self.state.items.get(self.selected) if self.selected else None
         self.inspector.show_item(sel)
 
@@ -536,7 +560,7 @@ class LinksPage(Page):
         verify_btn.clicked.connect(self.refresh)
         self.actions.addWidget(verify_btn)
 
-        self.summary = Callout("", "ok")
+        self.summary = PageHero("link", compact=True)
         self.body.addWidget(self.summary)
         tools = QHBoxLayout()
         tools.setSpacing(8)
@@ -607,6 +631,14 @@ class LinksPage(Page):
         else:
             self.summary.set(f"<b>All links are working.</b> Programs that open the original paths reach the "
                              f"relocated data.", "ok")
+        t = self.state.totals()
+        targets = {os.path.splitdrive(r.target)[0].upper() for r in self.rows if getattr(r, "target", "")}
+        self.summary.set_chips([
+            ("link", "Links", str(len(self.rows)), "info"),
+            ("move", "Data relocated", human_size(t["moved"]) if t["moved"] else "—", "ok" if t["moved"] else "muted"),
+            ("drive", "Stored on", ", ".join(sorted(targets)) or "—", "info" if targets else "muted"),
+            ("wrench", "Need repair", str(len(bad)) if bad else "None", "danger" if bad else "ok"),
+        ])
         self._sel_changed()
 
     def _current(self) -> verify.LinkStatus | None:
@@ -673,6 +705,8 @@ class HistoryPage(Page):
         log_btn.clicked.connect(lambda: open_in_explorer(history_path()) if os.path.exists(history_path())
                                 else None)
         self.actions.addWidget(log_btn)
+        self.hero = PageHero("history", compact=True)
+        self.body.addWidget(self.hero)
         tools = QHBoxLayout()
         self.count = label("", "secondary")
         tools.addWidget(self.count)
@@ -694,9 +728,30 @@ class HistoryPage(Page):
     def on_show(self) -> None:
         self.refresh()
 
+    def _hero(self) -> None:
+        e = self.entries
+        moves = [h for h in e if h.op == "move" and h.status == "ok"]
+        cleans = [h for h in e if h.op in ("clean", "recycle") and h.status == "ok"]
+        failed = [h for h in e if h.status in ("failed", "rolled-back")]
+        self.hero.setVisible(bool(e))
+        if not e:
+            return
+        last = e[0]
+        self.hero.set_text(f"{len(e)} operation{'' if len(e) == 1 else 's'} recorded",
+                           f"Latest: {last.when}. Every move can be undone from here.", "info")
+        self.hero.set_chips([
+            ("move", "Moved", f"{human_size(sum(h.bytes for h in moves))} · {len(moves)}" if moves else "None",
+             "info" if moves else "muted"),
+            ("link", "Still moved", str(len(self.active)), "ok" if self.active else "muted"),
+            ("trash", "Cleaned", human_size(sum(h.bytes for h in cleans)) if cleans else "None",
+             "ok" if cleans else "muted"),
+            ("x-circle", "Failed or rolled back", str(len(failed)) if failed else "None", "warn" if failed else "ok"),
+        ])
+
     def refresh(self) -> None:
         self.entries = list(reversed(history.load()))
         self.active = {h.id for h in history.active_moves()}
+        self._hero()
         self.table.setRowCount(len(self.entries))
         names = {"move": "Moved", "restore": "Moved back", "repair": "Repaired", "clean": "Cleaned",
                  "unlink": "Removed link", "recycle": "Recycled"}
@@ -743,9 +798,8 @@ class HistoryPage(Page):
 class CleanPage(Page):
     def __init__(self, state: AppState):
         super().__init__(state, "Clean up", "Empty caches that programs rebuild or download again by themselves.")
-        self.body.addWidget(Callout(
-            "Deleting is permanent and is never done without your confirmation. Moving a folder frees the same "
-            "space on the system drive and keeps everything.", "warn"))
+        self.hero = PageHero("trash", ring=True)
+        self.body.addWidget(self.hero)
         self.card = Card((6, 6, 6, 6), 0)
         head = QHBoxLayout()
         head.setContentsMargins(12, 6, 22, 8)
@@ -832,6 +886,27 @@ class CleanPage(Page):
         self.go.setEnabled(bool(sel))
         self.go.setText(f"Delete {human_size(sum(i.size for i in sel))}" if sel else "Delete selected")
         self.total.setText(f"{len(sel)} of {len(self.checks)} selected" if sel else "Select the caches to empty.")
+        items = [it for _, it in self.checks]
+        total = sum(i.size for i in items)
+        chosen = sum(i.size for i in sel)
+        p = theme.current()
+        if sel:
+            self.hero.set_ring(chosen / total if total else 0, human_size(chosen), "selected", p.danger)
+        else:
+            self.hero.set_ring(1.0 if total else 0, human_size(total) if total else "0", "rebuildable",
+                               p.accent)
+        self.hero.set_text(f"{human_size(total)} of rebuildable caches" if total else "No rebuildable caches",
+                           "Programs download or rebuild these by themselves. Deleting is permanent and always asks "
+                           "first; moving a folder instead frees the same space and keeps everything.")
+        on_sys = sum(i.size for i in items if i.status == scanner.ON_SYSTEM)
+        biggest = max(items, key=lambda i: i.size, default=None)
+        self.hero.set_chips([
+            ("database", "Caches found", str(len(items)), "info" if items else "muted"),
+            ("drive", "On the system drive", human_size(on_sys) if on_sys else "None", "warn" if on_sys else "ok"),
+            ("trending-up", "Largest", f"{biggest.name} · {human_size(biggest.size)}" if biggest else "—", "info"),
+            ("check-circle", "Selected", f"{len(sel)} · {human_size(chosen)}" if sel else "None",
+             "danger" if sel else "muted"),
+        ])
 
     def _clean(self) -> None:
         self.state.clean([it for cb, it in self.checks if cb.isChecked()])
@@ -841,12 +916,12 @@ class CleanPage(Page):
 class SettingRow(QFrame):
     def __init__(self, icon_name: str, title: str, description: str, control: QWidget | QHBoxLayout | None = None):
         super().__init__()
-        self.setObjectName("Card")
+        self.setObjectName("SettingRow")
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(18, 14, 18, 14)
+        lay.setContentsMargins(16, 14, 18, 14)
         lay.setSpacing(16)
-        lay.addWidget(IconLabel(icon_name, theme.current().text2, 18))
-        lay.addLayout(vbox(label(title), label(description, "caption", wrap=True), spacing=2), 1)
+        lay.addWidget(badge_icon(icon_name, theme.current().accent_text, 36))
+        lay.addLayout(vbox(label(title, "strong"), label(description, "caption", wrap=True), spacing=2), 1)
         if isinstance(control, QWidget):
             lay.addWidget(control)
         elif control is not None:
@@ -934,14 +1009,15 @@ class SettingsPage(Page):
         self.body.addStretch(1)
 
     def _section(self, text: str) -> None:
-        self._group = QVBoxLayout()
-        self._group.setSpacing(4)
-        self._group.addWidget(label(text, "section"))
-        self._group.addSpacing(6)
-        self.body.addLayout(self._group)
+        self._group = Card((4, 4, 4, 4), 0)
+        self._rows = 0
+        self.body.addLayout(vbox(label(text, "section"), self._group, spacing=8))
 
     def _add(self, row: QWidget) -> None:
-        self._group.addWidget(row)
+        if self._rows:
+            self._group.add(divider())
+        self._group.add(row)
+        self._rows += 1
 
     def _browse(self):
         folder = QFileDialog.getExistingDirectory(self, "Location for moved folders", self.target.text())
@@ -1002,13 +1078,14 @@ class AboutPage(Page):
         super().__init__(state, "About")
         from .icon import logo_pixmap
 
-        head = Card(20, 8)
+        head = Card((24, 22, 24, 22), 14)
+        head.setObjectName("HeroCard")
         logo = label()
-        pm = logo_pixmap(112)
+        pm = logo_pixmap(144)
         pm.setDevicePixelRatio(2)
         logo.setPixmap(pm)
-        head.add(hbox(logo, vbox(label(APP_NAME, "section"), label(f"Version {__version__}  ·  MIT License",
-                                                                     "caption"), spacing=2), None, spacing=14))
+        head.add(hbox(logo, vbox(label(APP_NAME, "title"), label(f"Version {__version__}  ·  MIT License  ·  Windows 10 "
+                                                                   "and 11", "caption"), spacing=4), None, spacing=18))
         head.add(label("DriveShift moves large developer and tool folders off your system drive and leaves a "
                        "directory junction at the original path, so every program keeps working.", "secondary",
                        wrap=True))
@@ -1029,8 +1106,8 @@ class AboutPage(Page):
             num = label(str(i))
             num.setFixedSize(24, 24)
             num.setAlignment(Qt.AlignCenter)
-            num.setStyleSheet(f"background: {p.hover}; border: 1px solid {p.border}; border-radius: 12px; "
-                              f"font-size: 12px; font-weight: 600; color: {p.text2};")
+            num.setStyleSheet(f"background: {p.accent}; border: none; border-radius: 12px; "
+                              f"font-size: 12px; font-weight: 600; color: {p.on_accent};")
             steps.add(hbox(num, vbox(label(title, "strong"), label(text, "secondary", wrap=True), spacing=2),
                            spacing=14))
         self.body.addWidget(steps)

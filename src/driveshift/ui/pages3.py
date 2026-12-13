@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import time
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QTimer
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (QWidget, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QMessageBox,
                                QTableWidgetItem, QVBoxLayout)
@@ -19,12 +19,13 @@ from ..core.fsutil import human_size
 from ..core.winapi import is_admin, open_in_explorer, open_uri
 from . import theme
 from .file_icon import read_file_icon
+from .design import PageHero
 from .icons import IconLabel
 from .inspection_page import InspectPanel
 from .pages import Page, make_table
 from .sections import Entry, Section, TabSet, badge
 from .state import AppState
-from .widgets import Callout, Card, ElidedLabel, SearchField, Segmented, StatusText, button, hbox, label
+from .widgets import SearchField, Segmented, StatusText, button, hbox, label
 from .winstyle import apply_title_bar
 
 LEVEL_TEXT = {watchdog.DANGER: ("Needs attention", "danger"), watchdog.WARN: ("Worth a look", "warn"),
@@ -103,15 +104,11 @@ class WatchdogPage(Page):
         self.passport_btn.setEnabled(False)
         self.actions.addWidget(self.passport_btn)
         self.actions.addWidget(self.scan_btn)
-        self.status = Callout("Starting...", "info", "radar")
+        self.status = PageHero("radar")
+        self.status.set("Starting the security scan...", "info")
+        self.status.set_chips([("alert", "Needs attention", "—"), ("info", "Worth a look", "—"),
+                               ("camera", "Camera or mic in use", "—"), ("globe", "Programs online", "—")])
         self.body.addWidget(self.status)
-        row = QHBoxLayout()
-        row.setSpacing(16)
-        self.m_attention = self._metric(row, "Needs attention")
-        self.m_look = self._metric(row, "Worth a look")
-        self.m_sensors = self._metric(row, "Camera or mic in use")
-        self.m_online = self._metric(row, "Programs online")
-        self.body.addLayout(row)
 
         self.search = SearchField("Search apps, startup entries or extensions")
         self.search.setAccessibleName("Search security findings")
@@ -214,16 +211,26 @@ class WatchdogPage(Page):
         show()
         dlg.exec()
 
-    @staticmethod
-    def _metric(row, caption):
-        card = Card((18, 14, 18, 14), 4)
-        card.add(ElidedLabel(caption, "label", Qt.ElideRight))
-        v = label("—", "value")
-        card.add(v)
-        s = ElidedLabel("", "caption", Qt.ElideRight)
-        card.add(s)
-        row.addWidget(card, 1)
-        return v, s
+    def _hero_chips(self) -> None:
+        r = self.state.watchdog
+        if r is None:
+            return
+        c = r.counts()
+        in_use = [u for s in r.sensors for u in s.uses if u.in_use]
+        online = [n for n in r.network if n.remotes]
+        connections = sum(len(n.remotes) for n in online)
+        fw = self._fw_state()
+        fw_off = [x.name for x in fw.profiles if not x.enabled] if fw else []
+        self.status.set_chips([
+            ("x-circle", "Needs attention", str(c[watchdog.DANGER]), "danger" if c[watchdog.DANGER] else "ok"),
+            ("alert", "Worth a look", str(c[watchdog.WARN]), "warn" if c[watchdog.WARN] else "ok"),
+            ("camera", "Camera or mic in use", ", ".join(sorted({u.label for u in in_use})) or "None",
+             "danger" if in_use else "ok"),
+            ("globe", "Programs online", f"{len(online)} · {connections} connection(s)", "info"),
+            ("shield-check" if not fw_off else "alert", "Firewall",
+             ("Off: " + ", ".join(fw_off)) if fw_off else "On" if fw else "—",
+             "danger" if fw_off else "ok" if fw else "muted"),
+        ])
 
     def _busy(self, on: bool):
         self.scan_btn.setEnabled(not on)
@@ -246,20 +253,7 @@ class WatchdogPage(Page):
         self._busy(False)
         self.passport_btn.setEnabled(bool(observations.observed_apps(r)))
         c = r.counts()
-        in_use = [u for s in r.sensors for u in s.uses if u.in_use]
-        online = [n for n in r.network if n.remotes]
-        pal = theme.current()
-        self.m_attention[0].setText(str(c[watchdog.DANGER]))
-        self.m_attention[0].setStyleSheet(f"color: {pal.danger};" if c[watchdog.DANGER] else "")
-        self.m_attention[1].setText("Unusual activity")
-        self.m_look[0].setText(str(c[watchdog.WARN]))
-        self.m_look[1].setText("Items to review")
-        self.m_sensors[0].setText(str(len(in_use)) if in_use else "None")
-        self.m_sensors[0].setStyleSheet(f"color: {pal.danger};" if in_use else "")
-        self.m_sensors[1].setText(", ".join(sorted({u.label for u in in_use})) or "Nothing is recording now")
-        self.m_online[0].setText(str(len(online)))
-        connections = sum(len(n.remotes) for n in online)
-        self.m_online[1].setText(f"{connections} {'connection' if connections == 1 else 'connections'}")
+        self._hero_chips()
         if c[watchdog.DANGER]:
             self.status.set(f"<b>{c[watchdog.DANGER]} finding(s) need your attention.</b> Each one says why. A "
                             "finding is not proof of malware; check that you recognise the program.", "danger")
@@ -526,6 +520,7 @@ class WatchdogPage(Page):
         self._render_firewall()
         if self.state.watchdog is not None:
             self._render_net(self.state.watchdog)
+            self._hero_chips()
 
     def _fw_button(self, path: str, name: str) -> QWidget:
         st = self._fw_state()
@@ -700,7 +695,8 @@ class PrivacyPage(Page):
         self.refresh_btn = button("Refresh", "refresh")
         self.refresh_btn.clicked.connect(self.start)
         self.actions.addWidget(self.refresh_btn)
-        self.status = Callout("Reading traces...", "info", "fingerprint")
+        self.status = PageHero("fingerprint")
+        self.status.set("Reading what Windows records about you...", "info")
         self.body.addWidget(self.status)
         self.tabs = TabSet(self.body, state.settings, "privacy", PRIVACY_TABS, plain={"tools", "share"})
         self.tabs.mode_changed.connect(lambda _m: self._rerender())
@@ -751,8 +747,18 @@ class PrivacyPage(Page):
         records = sum(t.count for t in traces)
         places = sum(1 for t in traces if t.count)
         on = [s for s in settings if s.state == "on"]
-        self.status.set(f"Windows keeps <b>{records:,} records</b> of your activity in {places} places on this PC. "
-                        f"{len(on)} data-sharing switch(es) are on.", "info", "fingerprint")
+        self.status.set_text(f"Windows keeps {records:,} records of your activity",
+                             f"Spread over {places} places on this PC. Clearing always keeps a backup you can restore.",
+                             "warn" if records else "ok")
+        biggest = max(traces, key=lambda t: t.count, default=None)
+        self.status.set_chips([
+            ("history", "Activity records", f"{records:,}", "warn" if records else "ok"),
+            ("folder", "Places with traces", str(places), "info"),
+            ("globe", "Data sharing on", f"{len(on)} of {len(settings)}", "warn" if on else "ok"),
+            ("eye", "Largest trace", f"{biggest.title} · {biggest.count:,}" if biggest and biggest.count else "None",
+             "info" if biggest and biggest.count else "ok"),
+            ("undo", "Backups to restore", str(len(backups)), "info" if backups else "muted"),
+        ])
         self._rerender()
         self.restore_profile.setEnabled(privacy_tools.has_profile_backup())
 

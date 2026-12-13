@@ -22,6 +22,7 @@ from ..core.fsutil import human_size
 from ..core.scanner import ScanItem
 from ..core.winapi import DriveInfo, list_drives, open_in_explorer, system_drive
 from . import theme
+from .design import PageHero
 from .pages import Page
 from .pages2 import SpaceMap
 from .state import AppState
@@ -186,6 +187,8 @@ class DrivesPage(Page):
         self.folder_btn.clicked.connect(self._choose_folder)
         self.actions.addWidget(self.folder_btn)
 
+        self.hero = PageHero("drive", compact=True)
+        self.body.addWidget(self.hero)
         self.mode = ViewToggle(state.settings, "drives", default="grid")
         self.mode.changed.connect(lambda _m: self._tiles())
         self.body.addLayout(hbox(label("Devices and drives", "section"), None, self.mode))
@@ -306,6 +309,7 @@ class DrivesPage(Page):
                 w.hide()          # deleteLater is deferred; keep stale tiles from overlapping new ones
                 w.deleteLater()
         drives = list_drives()
+        self._hero(drives)
         if not drives:
             self.grid.addWidget(label("No drives were reported by Windows.", "secondary"), 0, 0)
             return
@@ -318,6 +322,29 @@ class DrivesPage(Page):
             self.grid.addWidget(tile, i // cols, i % cols)
         for c in range(3):
             self.grid.setColumnStretch(c, 1 if c < cols else 0)
+
+    def _hero(self, drives) -> None:
+        if not drives:
+            self.hero.set_text("No drives found", "", "muted")
+            self.hero.set_chips([])
+            return
+        total = sum(d.total for d in drives)
+        free = sum(d.free for d in drives)
+        fullest = max(drives, key=lambda d: d.used / d.total if d.total else 0)
+        share = fullest.used / fullest.total if fullest.total else 0
+        sysd = next((d for d in drives if d.is_system), None)
+        scans = sorted(self.state.drive_analyses.values(), key=lambda v: v[1])
+        self.hero.set_text(f"{human_size(free)} free across {len(drives)} drive{'s' if len(drives) > 1 else ''}",
+                           f"{human_size(total)} of storage in total. Click a drive for a deep scan.",
+                           "danger" if share > 0.9 else "info")
+        self.hero.set_chips([
+            ("drive", "System drive free", human_size(sysd.free) if sysd else "—",
+             "warn" if sysd and sysd.free < 0.1 * sysd.total else "ok"),
+            ("pie-chart", "Fullest", f"{fullest.letter} · {share:.0%} used", "danger" if share > 0.9 else
+             "warn" if share > 0.8 else "info"),
+            ("clock", "Last deep scan", self._scanned_note(scans[-1][0].root.path) if scans else "Not yet",
+             "info" if scans else "muted"),
+        ])
 
     def _tile_clicked(self, root: str) -> None:
         cached = self.state.drive_analyses.get(os.path.normcase(root))
