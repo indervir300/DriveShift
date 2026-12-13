@@ -602,7 +602,7 @@ def page_header(title: str, subtitle: str = "") -> QWidget:
     w = QWidget()
     lay = QVBoxLayout(w)
     lay.setContentsMargins(0, 0, 0, 0)
-    lay.setSpacing(4)
+    lay.setSpacing(2)
     lay.addWidget(label(title, "title"))
     if subtitle:
         lay.addWidget(label(subtitle, "subtitle", wrap=True))

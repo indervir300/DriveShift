@@ -6,8 +6,8 @@ from __future__ import annotations
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import QBoxLayout, QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from . import theme
 from .icons import IconLabel
@@ -69,17 +69,27 @@ class RingGauge(QWidget):
             qp.drawArc(rect, 90 * 16, -int(self.value * 360 * 16))
         qp.setPen(QColor(p.text))
         font = QFont(self.font())
-        big = max(18, self.width() // 5)
-        font.setPixelSize(big)
+        big = max(12, self.width() // 5)
         font.setWeight(QFont.DemiBold)
+        inner = self.width() - 2 * width - 12      # the hole of the donut
+        while True:                                # shrink long figures until they fit the hole
+            font.setPixelSize(big)
+            if big <= 12 or QFontMetrics(font).horizontalAdvance(self.text) <= inner:
+                break
+            big -= 1
         qp.setFont(font)
         top = QRectF(0, self.height() / 2 - big * 0.9, self.width(), big * 1.2)
         qp.drawText(top, Qt.AlignCenter, self.text)
-        font.setPixelSize(max(10, self.width() // 12))
+        small = max(10, self.width() // 12)
         font.setWeight(QFont.Normal)
+        while True:
+            font.setPixelSize(small)
+            if small <= 8 or QFontMetrics(font).horizontalAdvance(self.caption) <= inner:
+                break
+            small -= 1
         qp.setFont(font)
         qp.setPen(QColor(p.text2))
-        qp.drawText(QRectF(0, self.height() / 2 + big * 0.3, self.width(), big * 0.8), Qt.AlignCenter,
+        qp.drawText(QRectF(0, self.height() / 2 + big * 0.3, self.width(), small * 1.6), Qt.AlignCenter,
                     self.caption)
 
 
@@ -192,10 +202,10 @@ def chip(icon_name: str, caption: str, value: str, state: str = "muted", tip: st
     box = QFrame()
     box.setObjectName("StatChip")
     lay = QHBoxLayout(box)
-    lay.setContentsMargins(12, 10, 12, 10)
-    lay.setSpacing(10)
+    lay.setContentsMargins(10, 7, 12, 7)
+    lay.setSpacing(9)
     color = theme.state_color(state) if state != "muted" else theme.current().text2
-    lay.addWidget(badge_icon(icon_name, color, 30))
+    lay.addWidget(badge_icon(icon_name, color, 26))
     v = ElidedLabel(value, "size", Qt.ElideRight)
     if state in ("warn", "danger"):
         v.setStyleSheet(f"color: {color};")
@@ -206,20 +216,23 @@ def chip(icon_name: str, caption: str, value: str, state: str = "muted", tip: st
 
 class PageHero(QFrame):
     """Gradient summary card at the top of a page: an icon badge (or a ring), a one-line verdict with detail,
-    and a row of summary chips. ``compact`` puts the chips beside the text, for pages that do not scroll."""
+    and a row of summary chips. The chips sit beside the text when the card is wide enough and wrap below it
+    otherwise, so the card stays short. ``compact`` lowers the width needed to keep them beside the text."""
+
+    CHIP_W = 180     # width one chip needs beside the text
+    TEXT_W = 300     # width the headline needs beside the chips
 
     def __init__(self, icon_name: str, compact: bool = False, ring: bool = False, parent=None):
         super().__init__(parent)
         self.setObjectName("HeroCard")
         self.icon_name = icon_name
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(20, 16, 20, 16)
-        outer.setSpacing(14)
-        top = QHBoxLayout()
-        top.setSpacing(16)
+        self.compact = compact
+        top = QHBoxLayout(self)
+        top.setContentsMargins(16, 12, 16, 12)
+        top.setSpacing(14)
         self.badge_holder = QHBoxLayout()
         top.addLayout(self.badge_holder)
-        self.ring = RingGauge(96) if ring else None
+        self.ring = RingGauge(76) if ring else None
         if self.ring:
             self.badge_holder.addWidget(self.ring)
         self.headline = QLabel()
@@ -227,24 +240,38 @@ class PageHero(QFrame):
         self.headline.setTextFormat(Qt.RichText)
         self.headline.setWordWrap(True)
         self.detail = label("", "secondary", wrap=True)
-        text = vbox(self.headline, self.detail, spacing=4)
-        top.addLayout(text, 1)
+        self.text = vbox(self.headline, self.detail, spacing=2)
         self.chips = QHBoxLayout()
-        self.chips.setSpacing(10)
-        if compact:
-            top.addLayout(self.chips, 2)
-            outer.addLayout(top)
-        else:
-            outer.addLayout(top)
-            outer.addLayout(self.chips)
+        self.chips.setSpacing(8)
+        self.main = QBoxLayout(QBoxLayout.LeftToRight)
+        self.main.setSpacing(14)
+        self.main.addLayout(self.text, 1)
+        self.main.addLayout(self.chips, 2)
+        top.addLayout(self.main, 1)
         self.set_state("info")
+
+    def _arrange(self) -> None:
+        n = self.chips.count()
+        need = (self.TEXT_W - (60 if self.compact else 0)) + n * self.CHIP_W + (96 if self.ring else 60)
+        side = n == 0 or self.width() >= need
+        direction = QBoxLayout.LeftToRight if side else QBoxLayout.TopToBottom
+        if self.main.direction() != direction:
+            self.main.setDirection(direction)
+            self.main.setSpacing(14 if side else 10)
+            self.main.setStretch(0, 1 if side else 0)
+            self.main.setStretch(1, 2 if side else 0)
+            self.main.setAlignment(self.text, Qt.AlignVCenter if side else Qt.AlignmentFlag(0))
+
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        self._arrange()
 
     def set_state(self, state: str, icon_name: str | None = None) -> None:
         if self.ring:
             return
         clear_layout(self.badge_holder)
         color = theme.state_color(state) if state != "muted" else theme.current().text2
-        self.badge_holder.addWidget(badge_icon(icon_name or self.icon_name, color, 52), 0, Qt.AlignTop)
+        self.badge_holder.addWidget(badge_icon(icon_name or self.icon_name, color, 42), 0, Qt.AlignVCenter)
 
     def set_text(self, headline: str, detail: str = "", state: str | None = None) -> None:
         self.headline.setText(headline)
@@ -278,3 +305,4 @@ class PageHero(QFrame):
         clear_layout(self.chips)
         for c in chips:
             self.chips.addWidget(chip(*c), 1)
+        self._arrange()
