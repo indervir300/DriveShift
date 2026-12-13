@@ -19,7 +19,7 @@ from . import theme
 from .design import badge_icon
 from .file_icon import read_file_icon
 from .icons import IconLabel, pixmap
-from .widgets import (Card, Dot, ElidedLabel, Segmented, StatusText, TileGrid, ViewToggle, clear_layout, divider, hbox,
+from .widgets import (Card, Dot, ElidedLabel, MiniRing, Segmented, StatusText, TileGrid, ViewToggle, clear_layout, divider, hbox,
                       label, vbox)
 
 
@@ -111,6 +111,9 @@ class Entry:
     value: str = ""                     # headline figure: size, count
     value_tip: str = ""
     status: tuple[str, str] | None = None   # (text, state) shown with a coloured dot
+    share: float | None = None          # list view: a small donut with this share of the section's total
+    share_color: str | None = None
+    ring_slot: bool = False             # keep the donut's column even when this row has no share
     indent: int = 0                     # list view only
 
 
@@ -136,20 +139,44 @@ def entry_row(e: Entry) -> QFrame:
     lay.addLayout(col, 1)
     if e.status:
         s = StatusText(*e.status)
-        s.setFixedWidth(130)
+        s.setFixedWidth(158)
         lay.addWidget(s, 0, Qt.AlignVCenter)
+    if e.share is not None:
+        ring = MiniRing(38)
+        ring.setToolTip(f"{e.share:.1%} of everything listed here")
+        ring.set_share(e.share, e.share_color or theme.current().accent)
+        lay.addWidget(ring, 0, Qt.AlignVCenter)
+    elif e.ring_slot:
+        slot = QWidget()
+        slot.setFixedSize(38, 38)
+        lay.addWidget(slot, 0, Qt.AlignVCenter)
     if e.value:
         v = label(e.value, "size")
         v.setToolTip(e.value_tip)
         v.setMinimumWidth(70)
         v.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         lay.addWidget(v, 0, Qt.AlignVCenter)
+    # actions sit in a box the Section widens to its widest, so the columns to their left line up
+    row.actions = QWidget()
+    acts = QHBoxLayout(row.actions)
+    acts.setContentsMargins(0, 0, 0, 0)
+    acts.setSpacing(8)
+    acts.addStretch(1)
     for w in e.right:
         if isinstance(w, QWidget):
-            lay.addWidget(w, 0, Qt.AlignVCenter)
+            acts.addWidget(w, 0, Qt.AlignVCenter)
         else:
-            lay.addLayout(w)
+            acts.addLayout(w)
+    lay.addWidget(row.actions, 0, Qt.AlignVCenter)
     return row
+
+
+def _alive(w) -> bool:
+    try:
+        w.objectName()
+        return True
+    except RuntimeError:
+        return False
 
 
 class ClampLabel(QLabel):
@@ -292,6 +319,7 @@ class Section:
     def clear(self):
         clear_layout(self.card.lay)
         clear_layout(self.foot_lay)
+        self._action_boxes = []
         self.grid.set_tiles([])
         self.n = 0
         self.tiles = 0
@@ -311,7 +339,18 @@ class Section:
             self.tiles += 1
             self._sync()
         else:
-            self.add(entry_row(e))
+            row = entry_row(e)
+            self.add(row)
+            self._align(row)
+
+    def _align(self, row) -> None:
+        boxes = getattr(self, "_action_boxes", [])
+        boxes = [b for b in boxes if _alive(b)]
+        boxes.append(row.actions)
+        self._action_boxes = boxes
+        width = max((b.sizeHint().width() for b in boxes), default=0)
+        for b in boxes:
+            b.setMinimumWidth(width)
 
     def attach(self, e: Entry):
         """A list row that belongs to the row above it (no divider between them)."""
@@ -341,16 +380,20 @@ class TabSet(QObject):
 
     def __init__(self, body: QVBoxLayout, settings, page_key: str, tabs: list[tuple[str, str]],
                  default_mode: str = "list", extra: QWidget | None = None, plain: set[str] | frozenset = frozenset(),
-                 stretch: bool = False):
+                 stretch: bool = False, grid: bool = True):
         """``plain`` tabs have no list/grid view (a form or a table), so the view switch hides on them.
-        ``stretch`` lets panels take the page's free height (for pages that do not scroll)."""
+        ``stretch`` lets panels take the page's free height (for pages that do not scroll).
+        ``grid=False`` keeps every tab in the list view and leaves out the view switch."""
         super().__init__()
         self.plain = set(plain)
         self.settings = settings
         self.page_key = page_key
         self.labels = dict(tabs)
         self.bar = Segmented(tabs)
+        self.grid = grid
         self.toggle = ViewToggle(settings, page_key, default_mode)
+        if not grid:
+            self.plain = set(self.labels)   # no tab shows the view switch
         if extra is not None:
             # many tabs: search + view switch on one row, the tabs get a row of their own
             body.addLayout(hbox(extra, None, self.toggle, spacing=8))
@@ -373,7 +416,7 @@ class TabSet(QObject):
         self._show(self.bar.value())
 
     def mode(self) -> str:
-        return self.toggle.value()
+        return self.toggle.value() if self.grid else "list"
 
     def layout(self, key: str) -> QVBoxLayout:
         return self.layouts[key]

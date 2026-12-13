@@ -596,7 +596,7 @@ class SystemPage(Page):
         self.summary = PageHero("eye-off")
         self.summary.set_text("Measuring hidden system space...", "", "info")
         self.body.addWidget(self.summary)
-        self.tabs = TabSet(self.body, state.settings, "system", SYSTEM_TABS, plain={"leftovers"})
+        self.tabs = TabSet(self.body, state.settings, "system", SYSTEM_TABS, plain={"leftovers"}, grid=False)
         self.tabs.mode_changed.connect(lambda _m: self._render())
         self.tabs.layout("leftovers").addWidget(InspectPanel(self, ["leftovers"], min_height=560), 1)
         self.s_hidden = Section(self.tabs.layout("hidden"), "Hidden system space",
@@ -646,8 +646,9 @@ class SystemPage(Page):
         s.clear()
         shown = [i for i in items if i.size or i.size is None]
         empty = [i for i in items if i not in shown]
+        measured = sum(i.size or 0 for i in shown) or 1
         for ins in shown + (empty if self.show_empty else []):
-            s.entry(self._entry(ins))
+            s.entry(self._entry(ins, measured))
         if empty:
             more = button(("Hide" if self.show_empty else "Show") + f" {len(empty)} item(s) with nothing to reclaim",
                           variant="link")
@@ -667,7 +668,7 @@ class SystemPage(Page):
         self.show_empty = not self.show_empty
         self._render()
 
-    def _entry(self, ins: insights.Insight) -> Entry:
+    def _entry(self, ins: insights.Insight, measured: int = 0) -> Entry:
         tag, st = SAFETY.get(ins.safety, ("", "muted"))
         if ins.action == insights.INFO:
             tag, st = "Keep", "muted"
@@ -680,8 +681,10 @@ class SystemPage(Page):
                 b.setEnabled(ins.size is None and ins.action == insights.CLEAN)
             right.append(b)
         value = human_size(ins.size) if ins.size is not None else ("Admin only" if ins.unreadable else "—")
+        share = ins.size / measured if measured and ins.size is not None else None
         return Entry(ins.icon, ins.title, desc=ins.description, right=right, status=(tag, st) if tag else None,
-                     value=value)
+                     value=value, share=share, ring_slot=True,
+                     share_color=theme.state_color(st) if st in ("ok", "warn", "danger") else theme.current().text2)
 
     def _act(self, ins: insights.Insight):
         if ins.action == insights.OPEN:
@@ -748,6 +751,7 @@ class SystemPage(Page):
         if not items:
             s.message("Nothing over 500 MB outside the catalog.")
             return
+        heavy = sum(d.size for d in items) or 1
         for d in items[:25]:
             mv = button("Move", "move")
             mv.clicked.connect(lambda _=False, d=d: self.state.move(ScanItem(d.path, None, scanner.ON_SYSTEM,
@@ -755,6 +759,6 @@ class SystemPage(Page):
             mv.setEnabled(os.path.splitdrive(d.path)[0].upper() == system_drive())
             right = [_icon_btn("external", "Open in File Explorer", lambda _=False, p=d.path: open_in_explorer(p)), mv]
             s.entry(Entry("folder", os.path.basename(d.path), f"{d.where}  ·  {d.path}", f"{d.files:,} files",
-                          right, value=human_size(d.size)))
+                          right, value=human_size(d.size), share=d.size / heavy))
         if len(items) > 25:
             s.footer(label(f"{len(items) - 25} more not shown.", "caption"))
