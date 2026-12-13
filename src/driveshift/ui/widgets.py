@@ -383,9 +383,12 @@ class ViewToggle(QFrame):
 class TileGrid(QWidget):
     """Responsive grid: as many equal columns of at least *min_width* as fit, reflowed on resize."""
 
-    def __init__(self, min_width: int = 230, spacing: int = 10, parent=None):
+    def __init__(self, min_width: int = 230, spacing: int = 10, parent=None, even: tuple[int, ...] = ()):
+        """``even`` lists the only column counts allowed (e.g. (6, 3, 2)), so a fixed set of tiles never leaves
+        one alone on the last row."""
         super().__init__(parent)
         self.min_width = min_width
+        self.even = tuple(sorted(even, reverse=True))
         self.grid = QGridLayout(self)
         self.grid.setContentsMargins(0, 0, 0, 0)
         self.grid.setHorizontalSpacing(spacing)
@@ -420,7 +423,8 @@ class TileGrid(QWidget):
 
     def _columns(self) -> int:
         sp = self.grid.horizontalSpacing()
-        return max(1, (self.width() + sp) // (self.min_width + sp))
+        fit = max(1, (self.width() + sp) // (self.min_width + sp))
+        return next((n for n in self.even if n <= fit), 1) if self.even else fit
 
     def _relayout(self) -> None:
         cols = self._columns()

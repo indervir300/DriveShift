@@ -67,6 +67,12 @@ def rgba(color: str, alpha: float) -> str:
     return f"rgba({int(c[0:2], 16)}, {int(c[2:4], 16)}, {int(c[4:6], 16)}, {alpha})"
 
 
+def _rgba(hex_color: str, alpha: float) -> str:
+    h = hex_color.lstrip("#")
+    r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
+    return f"rgba({r}, {g}, {b}, {alpha})"
+
+
 def state_color(state: str) -> str:
     p = current()
     return {"ok": p.success, "success": p.success, "warn": p.warning, "warning": p.warning,
@@ -108,13 +114,18 @@ QLabel[role="label"] {{ color: {p.text2}; font-size: 12px; font-weight: 500; }}
 QLabel[role="caption"] {{ color: {p.text3}; font-size: 12px; }}
 QLabel[role="secondary"] {{ color: {p.text2}; }}
 QLabel[role="value"] {{ font-size: 26px; font-weight: 600; }}
+QLabel[role="title2"] {{ font-size: 18px; font-weight: 600; }}
 QLabel[role="size"] {{ font-size: 13px; font-weight: 600; }}
 QLabel[role="strong"] {{ font-weight: 600; }}
 QLabel[role="th"] {{ color: {p.text3}; font-size: 11px; font-weight: 600; }}
 QLabel a {{ color: {p.accent_text}; }}
 
 /* ---- surfaces ---- */
-QFrame#Card {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 8px; }}
+QFrame#Card {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 12px; }}
+QFrame#HeroCard {{ border: 1px solid {p.border}; border-radius: 14px;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {_rgba(p.accent, 0.13)}, stop:0.55 {p.surface},
+                                stop:1 {p.surface}); }}
+QFrame#HeroCard QLabel {{ background: transparent; }}
 QFrame#Divider {{ background: {p.border}; border: none; max-height: 1px; min-height: 1px; }}
 QFrame#Row {{ background: transparent; border: none; border-radius: 6px; }}
 QFrame#Row:hover {{ background: {p.hover}; }}
@@ -214,7 +225,7 @@ QTableCornerButton::section {{ background: {p.surface}; border: none; }}
 
 /* ---- grid view cards ---- */
 QFrame#Card[flat="true"] {{ background: transparent; border: none; }}
-QFrame#Tile {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 10px; }}
+QFrame#Tile {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 12px; }}
 QFrame#Tile:hover {{ border-color: {p.border_strong}; background: {p.hover}; }}
 QFrame#Tile[selected="true"] {{ background: {p.active}; border: 1px solid {p.accent}; }}
 QFrame#Tile QLabel {{ background: transparent; }}

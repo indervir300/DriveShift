@@ -19,7 +19,8 @@ from .activity import ActivityCenter
 from .icon import app_icon, logo_pixmap
 from .drives_page import DrivesPage
 from .icons import IconLabel, icon
-from .pages import AboutPage, CleanPage, DashboardPage, HistoryPage, LinksPage, ScanPage, SettingsPage
+from .overview import DashboardPage
+from .pages import AboutPage, CleanPage, HistoryPage, LinksPage, ScanPage, SettingsPage
 from .pages2 import GamesPage, SystemPage
 from .pages3 import PrivacyPage, WatchdogPage
 from .state import AppState

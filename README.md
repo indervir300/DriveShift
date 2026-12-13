@@ -54,7 +54,7 @@ Each sidebar page, in order:
 
 | Page | What it does |
 |---|---|
-| **Overview** | System drive health, the free-space trend over the last day, the biggest movable folders, and quick actions. |
+| **Overview** | A dashboard: the system drive as a usage ring with its free-space trend and a movable/other/free breakdown; **At a glance** tiles for space that can be freed, security alerts, firewall, PC health, privacy traces and moved folders (each opens its page); **Space you can free** (moving folders, rebuildable caches, hidden Windows space, game caches); quick actions; the largest folders; all drives; recent activity; and a comparison of any two saved scans. |
 | *Storage* | |
 | **Drives** | Drive tiles laid out like **This PC** in File Explorer (drive icon, usage bar that turns red past 90%, "free of total"). Click a drive (or **Scan a folder…**) for a **deep scan**, then switch between two views of the same result. **Folder tree** is a size tree you expand level by level, sorted largest first, with share-of-parent bars, file and folder counts and last-changed dates; the largest branch opens automatically. **Space map** is a clickable treemap beside the largest files, folders untouched for 6+ months and a breakdown by file type. Right-click anything to open, copy, rescan, move, or add it to Large folders. |
 | **Large folders** | 50+ known space hogs (Unreal Zen/DDC, npm/pnpm/Yarn/Bun, pip/uv/Poetry/Conda, Hugging Face/Ollama models, Gradle/Maven/Android SDK/AVDs, NuGet, Go, Cargo, VS Code/Cursor extensions, Playwright/Cypress browsers, Docker/WSL disks, GPU shader caches, Temp and more). It shows their sizes and growth and offers move, undo and clean. You can add any folder. |
@@ -256,7 +256,8 @@ DriveShift/
 │  │  ├─ activity.py        bottom-right activity pill and panel (reads AppState.activities())
 │  │  ├─ state.py           AppState: shared results, signals, actions
 │  │  ├─ workers.py         QThread workers (scan, analyze, games, generic function) and JobController
-│  │  ├─ pages.py           Page base class + Overview, Large folders, Moved folders, Clean up, History, Settings, About
+│  │  ├─ overview.py        Overview dashboard (ring gauge, sparkline, status tiles, quick actions)
+│  │  ├─ pages.py           Page base class + Large folders, Moved folders, Clean up, History, Settings, About
 │  │  ├─ pages2.py          Games, Windows & apps, the Space map view
 │  │  ├─ pages3.py          Security (watchdog), Privacy
 │  │  ├─ drives_page.py     Drives: drive tiles + deep scan (folder tree / space map views)
