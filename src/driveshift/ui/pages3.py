@@ -20,6 +20,7 @@ from ..core.winapi import is_admin, open_in_explorer, open_uri
 from . import theme
 from .file_icon import read_file_icon
 from .icons import IconLabel
+from .inspection_page import InspectPanel
 from .pages import Page, make_table
 from .sections import Entry, Section, TabSet, badge
 from .state import AppState
@@ -91,7 +92,7 @@ WATCHDOG_TABS = [("sensors", "Sensors"), ("network", "Online"), ("startup", "Sta
 
 class WatchdogPage(Page):
     def __init__(self, state: AppState):
-        super().__init__(state, "Watchdog", "What on this PC uses your camera and microphone, talks to the internet, "
+        super().__init__(state, "Security", "What on this PC uses your camera and microphone, talks to the internet, "
                                             "or starts by itself. Read-only: nothing changes unless you choose to.")
         self.scan_btn = button("Scan again", "refresh")
         self.scan_btn.clicked.connect(self.start)
@@ -111,7 +112,7 @@ class WatchdogPage(Page):
         self.body.addLayout(row)
 
         self.search = SearchField("Search apps, startup entries or extensions")
-        self.search.setAccessibleName("Search Watchdog findings")
+        self.search.setAccessibleName("Search security findings")
         self.search.setFixedWidth(320)
         self._search_timer = QTimer(self, singleShot=True, interval=160)
         self.search.textChanged.connect(lambda _: self._search_timer.start())
@@ -137,7 +138,7 @@ class WatchdogPage(Page):
                              "access is normal for some (password managers, ad blockers) but worth knowing.", mode=m)
         self.s_checks = Section(t("protection"), "Network and protection",
                                 "Hosts file, proxy, Remote Desktop, Defender status and exclusions.", mode=m)
-        alerts = QCheckBox("Tray alerts for Watchdog changes")
+        alerts = QCheckBox("Tray alerts for security changes")
         alerts.setChecked(bool(state.settings.extra.get("watchdog_alerts")))
         alerts.toggled.connect(self._set_alerts)
         self.watchdog_delta = Section(t("changes"), "Changes since the previous scan",
@@ -162,7 +163,7 @@ class WatchdogPage(Page):
         self.state.settings.extra["watchdog_alerts"] = enabled
         self.state.settings.save()
         if enabled and not self.state.settings.extra.get("tray"):
-            QMessageBox.information(self, "Watchdog alerts", "Enable the notification-area tray in Settings for background alerts.")
+            QMessageBox.information(self, "Security alerts", "Enable the notification-area tray in Settings for background alerts.")
 
     def _passport(self):
         report = self.state.watchdog
@@ -491,7 +492,7 @@ class WatchdogPage(Page):
         s.clear()
         changes = self.state.watchdog_changes
         if changes is None:
-            s.message("The Watchdog snapshot could not be saved.", "info", "info")
+            s.message("The security snapshot could not be saved.", "info", "info")
             self.tabs.set_count("changes", None)
             return
         if changes.previous is None:
@@ -538,8 +539,8 @@ class EntriesDialog(QDialog):
         apply_title_bar(self, caption=theme.current().base)
 
 
-PRIVACY_TABS = [("traces", "Activity traces"), ("sharing", "Data sharing"), ("tools", "Profiles & secrets"),
-                ("backups", "Backups")]
+PRIVACY_TABS = [("traces", "Activity traces"), ("sharing", "Data sharing"), ("tools", "Privacy profiles"),
+                ("share", "Safe sharing"), ("backups", "Backups")]
 
 
 class PrivacyPage(Page):
@@ -551,7 +552,7 @@ class PrivacyPage(Page):
         self.actions.addWidget(self.refresh_btn)
         self.status = Callout("Reading traces...", "info", "fingerprint")
         self.body.addWidget(self.status)
-        self.tabs = TabSet(self.body, state.settings, "privacy", PRIVACY_TABS)
+        self.tabs = TabSet(self.body, state.settings, "privacy", PRIVACY_TABS, plain={"tools", "share"})
         self.tabs.mode_changed.connect(lambda _m: self._rerender())
         m, t = self.tabs.mode, self.tabs.layout
         self.s_traces = Section(t("traces"), "Activity traces", "Clearing keeps a backup: registry traces are exported "
@@ -573,9 +574,10 @@ class PrivacyPage(Page):
         self.restore_profile.setEnabled(privacy_tools.has_profile_backup())
         self.secret_scan = button("Choose folder", "search")
         self.secret_scan.clicked.connect(self._secret_scan)
-        self.s_secrets = Section(t("tools"), "Local secret check", "Scan configuration files in a folder you choose. "
-                                 "Results show paths and possible secret types, never the values.", self.secret_scan,
-                                 mode=m)
+        self.s_secrets = Section(t("share"), "Secrets in a folder", "Before you share a folder, scan its configuration "
+                                 "files. Results show paths and possible secret types, never the values.",
+                                 self.secret_scan, mode=lambda: "list")
+        t("share").addWidget(InspectPanel(self, ["share"], min_height=480), 1)
         bf = button("Open folder", "external", "ghost")
         bf.clicked.connect(lambda: open_in_explorer(privacy.backup_dir()))
         self.s_backups = Section(t("backups"), "Backups", "Everything DriveShift cleared, ready to put back.", bf,

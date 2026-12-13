@@ -256,7 +256,7 @@ def preflight_move(source: str, target: str, size: int, processes: list[str] | N
     if kind in ("junction", "symlink"):
         return Preflight([Check(BLOCK, "Already a link",
                                 f"{source} already points to {links.link_target(source)}. "
-                                "Use the Links page to check or undo it.")])
+                                "Use the Moved folders page to check or undo it.")])
     if kind == "reparse":
         checks.append(Check(WARN, "Special folder", "This folder is a reparse point (for example a cloud placeholder)."))
     if not os.path.isdir(source):
@@ -317,7 +317,7 @@ def preflight_restore(source: str, target: str, size: int, processes: list[str] 
     if kind not in ("junction", "symlink"):
         if os.path.exists(source):
             checks.append(Check(BLOCK, "Original path is not a link",
-                                f"{source} is a normal folder now. Use the Links page to repair."))
+                                f"{source} is a normal folder now. Use the Moved folders page to repair."))
         else:
             checks.append(Check(WARN, "Link is missing", "The data will be moved back and the folder recreated."))
     elif not links.same_path(links.link_target(source), target):

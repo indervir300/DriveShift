@@ -18,33 +18,33 @@ from . import theme
 from .activity import ActivityCenter
 from .icon import app_icon, logo_pixmap
 from .drives_page import DrivesPage
-from .inspection_page import InspectionPage
 from .icons import IconLabel, icon
 from .pages import AboutPage, CleanPage, DashboardPage, HistoryPage, LinksPage, ScanPage, SettingsPage
-from .pages2 import GamesPage, SpacePage, SystemPage
+from .pages2 import GamesPage, SystemPage
 from .pages3 import PrivacyPage, WatchdogPage
 from .state import AppState
-from .tools_page import ToolsPage
+from .tools_page import HealthPage, ProjectsPage
 from .widgets import Toast, button, label
 from .winstyle import apply_title_bar
 
 NAV_MAIN = [
     ("dashboard", "Overview", "dashboard", DashboardPage),
     ("drives", "Drives", "drive", DrivesPage),
-    ("scan", "Folders", "folder", ScanPage),
-    ("space", "Space map", "pie-chart", SpacePage),
+    ("scan", "Large folders", "folder", ScanPage),
     ("games", "Games", "cat-game-dev", GamesPage),
-    ("system", "System", "monitor", SystemPage),
+    ("system", "Windows & apps", "monitor", SystemPage),
     ("clean", "Clean up", "trash", CleanPage),
-    ("tools", "Tools", "wrench", ToolsPage),
-    ("inspect", "Inspect", "search", InspectionPage),
-    ("links", "Links", "link", LinksPage),
+    ("projects", "Projects", "code", ProjectsPage),
+    ("health", "PC health", "activity", HealthPage),
+    ("links", "Moved folders", "link", LinksPage),
     ("history", "History", "history", HistoryPage),
-    ("watchdog", "Watchdog", "radar", WatchdogPage),
+    ("watchdog", "Security", "radar", WatchdogPage),
     ("privacy", "Privacy", "fingerprint", PrivacyPage),
 ]
 # a section heading is drawn above these pages
-NAV_SECTIONS = {"drives": "Storage", "tools": "Tools", "watchdog": "Protection"}
+NAV_SECTIONS = {"drives": "Storage", "projects": "Maintenance", "watchdog": "Protection"}
+# pages that were merged into others; old links and saved state still land somewhere sensible
+NAV_ALIASES = {"space": "drives", "tools": "health", "inspect": "projects"}
 NAV_BOTTOM = [
     ("settings", "Settings", "settings", SettingsPage),
     ("about", "About", "info", AboutPage),
@@ -97,7 +97,7 @@ class CommandPalette(QDialog):
             ("Action · Toggle sidebar", "sidebar layout", "toggle sidebar collapse expand", window.toggle_sidebar),
             ("Action · Check links", "verify repair", "verify links repair", lambda: window.go("links")),
             ("Action · Run Windows health check", "doctor path", "health check doctor path",
-             lambda: (window.go("tools"), window.state.tools_requested.emit("health"))),
+             lambda: (window.go("health"), window.state.tools_requested.emit("health"))),
         ])
         for item in window.state.sorted_items():
             subtitle = f"{human_size(item.size)} · {item.path}"
@@ -461,6 +461,7 @@ class MainWindow(QMainWindow):
         self.sidebar.setMaximumWidth(width)
 
     def go(self, key: str) -> None:
+        key = NAV_ALIASES.get(key, key)
         if key not in self.pages:
             return
         self.current = key
@@ -487,7 +488,7 @@ class MainWindow(QMainWindow):
 
     def _analysis_finished(self, a) -> None:
         # Tell the user when a deep scan they left running on another page is ready.
-        if self.current in ("drives", "space") or a is not self.state.analysis:
+        if self.current == "drives" or a is not self.state.analysis:
             return
         self.show_toast(f"Deep scan of {a.root.path} finished · {human_size(a.root.size)}", "ok",
                         ("View", lambda: self.go("drives")))

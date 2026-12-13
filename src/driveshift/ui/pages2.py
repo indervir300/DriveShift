@@ -1,4 +1,4 @@
-"""Pages: Games, Space map, System."""
+"""Pages: Games, Windows & apps; the Space map view used by the Drives page."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from . import theme
 from .game_artwork import GameArtwork, clear_artwork_cache
 from .icons import IconLabel
 from .pages import Page
+from .inspection_page import InspectPanel
 from .sections import Entry, Section, TabSet
 from .state import AppState
 from .treemap import HUES, Treemap
@@ -291,7 +292,7 @@ class GamesPage(Page):
         if not gl:
             self.rows.addWidget(EmptyState("cat-game-dev", "No games found",
                                            "DriveShift reads the libraries of the common launchers. Games installed "
-                                           "by hand can be added on the Folders page."))
+                                           "by hand can be added on the Large folders page."))
         elif not matches:
             self.rows.addWidget(EmptyState("search", "No games match", "Try another game or launcher name."))
         if res.orphans and not query:
@@ -419,67 +420,17 @@ class GamesPage(Page):
 
 
 # ================================================================ Space map
-class SpacePage(Page):
-    def __init__(self, state: AppState):
-        super().__init__(state, "Space map", "See exactly what fills a drive: every folder sized, the largest "
-                                             "files, and big folders nobody has touched in months.", scroll=False)
-        self.target = QComboBox()
-        self.target.setMinimumWidth(224)
-        self.target.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        for d in list_drives():
-            self.target.addItem(f"{d.letter}  {d.label or 'Local disk'}  ({human_size(d.used)} used)", d.root)
-        self.target.addItem("Choose a folder...", "")
-        self.target.activated.connect(self._target_chosen)
-        self.actions.addWidget(self.target)
-        self.go_btn = button("Analyze", "play", "primary")
-        self.go_btn.clicked.connect(self.start)
-        self.actions.addWidget(self.go_btn)
+class SpaceMap(QWidget):
+    """Treemap of a finished deep scan, with largest files, untouched folders and file types beside it.
 
-        self.stack = QStackedWidget()
-        self.body.addWidget(self.stack, 1)
-        # 0: intro
-        intro = QWidget()
-        il = QVBoxLayout(intro)
-        il.addStretch(1)
-        start = button("Analyze system drive", "play", "primary")
-        start.clicked.connect(self.start)
-        il.addWidget(EmptyState("pie-chart", "Map your drive", "A full pass reads every folder (about a minute for a "
-                                "typical system drive) and never follows links, so moved folders aren't counted twice.",
-                                start))
-        il.addStretch(2)
-        self.stack.addWidget(intro)
-        # 1: progress
-        prog = QWidget()
-        pl = QVBoxLayout(prog)
-        pl.setContentsMargins(0, 0, 0, 0)
-        pl.setSpacing(12)
-        self.p_title = label("Analyzing storage", "section")
-        self.p_cancel = button("Cancel")
-        self.p_cancel.clicked.connect(self.cancel)
-        pl.addLayout(hbox(self.p_title, None, self.p_cancel))
+    Shown by the Drives page as the "Space map" view of the same analysis its folder tree uses."""
 
-        self.p_root = ElidedLabel("", "secondary")
-        self.p_stats = ElidedLabel("", "secondary", Qt.ElideRight)
-        self.p_stats.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        metrics = hbox(spacing=16)
-        metrics.addWidget(self.p_root, 3)
-        metrics.addWidget(self.p_stats, 2)
-        pl.addLayout(metrics)
-
-        bar = QProgressBar()
-        bar.setRange(0, 0)
-        bar.setTextVisible(False)
-        bar.setAccessibleName("Storage analysis in progress")
-        pl.addWidget(bar)
-        self.p_path = ElidedLabel("", "secondary")
-        folder = hbox(label("Last scanned folder", "label"), spacing=12)
-        folder.addWidget(self.p_path, 1)
-        pl.addLayout(folder)
-        pl.addStretch(1)
-        self.stack.addWidget(prog)
-        # 2: results
-        res = QWidget()
-        rl = QVBoxLayout(res)
+    def __init__(self, page):
+        super().__init__()
+        self.page = page
+        self.state = page.state
+        self.a: analyzer.Analysis | None = None
+        rl = QVBoxLayout(self)
         rl.setContentsMargins(0, 0, 0, 0)
         rl.setSpacing(12)
         crumbs_row = QHBoxLayout()
@@ -491,10 +442,7 @@ class SpacePage(Page):
         self.crumbs = QHBoxLayout()
         self.crumbs.setSpacing(0)
         crumbs_row.addLayout(self.crumbs)
-        crumbs_row.addSpacing(16)
-        self.summary = ElidedLabel("", "secondary")
-        self.summary.setMinimumWidth(120)
-        crumbs_row.addWidget(self.summary, 1)
+        crumbs_row.addStretch(1)
         rl.addLayout(crumbs_row)
         split = QHBoxLayout()
         split.setSpacing(16)
@@ -513,86 +461,14 @@ class SpacePage(Page):
         side.add(_scroll(holder), 1)
         split.addWidget(side)
         rl.addLayout(split, 1)
-        self.stack.addWidget(res)
 
         self.path: list[analyzer.Node] = []
-        self.listen(state.analysis_started, self._show_progress)
-        self.listen(state.analysis_progress, self._update_progress)
-        self.listen(state.analysis_done, self._done)
-        self.listen(state.analysis_failed, self._failed)
-        if state.analysis_running:
-            self._show_progress()
-        elif state.analysis is not None:
-            self._show(state.analysis)
 
-    def _target_chosen(self, idx):
-        if not self.target.itemData(idx):
-            folder = QFileDialog.getExistingDirectory(self, "Choose a folder to analyze")
-            if folder:
-                folder = os.path.normpath(folder)
-                self.target.insertItem(idx, folder, folder)
-                self.target.setCurrentIndex(idx)
-            else:
-                self.target.setCurrentIndex(0)
-
-    def start(self):
-        root = self.target.currentData() or system_drive() + "\\"
-        self.state.start_analysis(root)
-
-    def _show_progress(self, *_):
-        scan = self.state.analysis_scan
-        if scan is None:
+    def show_analysis(self, a: analyzer.Analysis) -> None:
+        if a is self.a:
             return
-        index = self.target.findData(scan.root)
-        if index == -1:
-            index = self.target.count() - 1
-            self.target.insertItem(index, scan.root, scan.root)
-        self.target.setCurrentIndex(index)
-        self.stack.setCurrentIndex(1)
-        self.go_btn.setEnabled(False)
-        self.target.setEnabled(False)
-        self._update_progress()
-
-    def cancel(self):
-        self.state.cancel_analysis()
-        self._update_progress()
-
-    def _update_progress(self, *_):
-        scan = self.state.analysis_scan
-        if scan is None:
-            return
-        self.p_title.setText("Cancelling analysis…" if scan.cancelling else "Analyzing storage")
-        self.p_cancel.setEnabled(not scan.cancelling)
-        self.p_root.setText(scan.root)
-        elapsed = time.monotonic() - scan.started_at
-        self.p_stats.setText(f"{scan.files:,} files  ·  {human_size(scan.bytes_scanned)}  ·  {elapsed:.0f} s")
-        self.p_path.setText(scan.path or "—")
-
-    def _failed(self, msg):
-        self.go_btn.setEnabled(True)
-        self.target.setEnabled(True)
-        self.stack.setCurrentIndex(2 if self.state.analysis else 0)
-        if msg != "cancelled":
-            QMessageBox.warning(self, "DriveShift", f"Analysis failed: {msg}")
-
-    def _done(self, a):
-        self.go_btn.setEnabled(True)
-        self.target.setEnabled(True)
-        self._show(a)
-
-    def _show(self, a: analyzer.Analysis):
+        self.a = a
         self.path = [a.root]
-        self.stack.setCurrentIndex(2)
-        root = a.root.path
-        text = f"{human_size(a.root.size)} in {a.scanned_files:,} files  ·  {a.seconds:.0f} s"
-        drive = next((d for d in list_drives() if os.path.normcase(d.root) == os.path.normcase(root)), None)
-        if drive:
-            hidden = drive.used - a.root.size
-            if hidden > 512 * 1024 * 1024:
-                text += f"  ·  {human_size(hidden)} not readable (restore points, system files)"
-        if a.skipped:
-            text += f"  ·  {a.skipped} folders skipped"
-        self.summary.setText(text)
         self._refresh()
         self._side()
 
@@ -647,10 +523,11 @@ class SpacePage(Page):
             m.addSeparator()
             if node.children:
                 m.addAction("Open in map", lambda: self.open_node(node))
+            m.addAction("Scan only this folder", lambda: self.page.scan(node.path))
             if os.path.splitdrive(node.path)[0].upper() == system_drive():
                 m.addAction("Move to another drive...", lambda: self.state.move(
                     ScanItem(node.path, None, scanner.ON_SYSTEM, size=node.size)))
-            m.addAction("Add to Folders list", lambda: self._add(node.path))
+            m.addAction("Add to Large folders", lambda: self._add(node.path))
         m.exec(pos)
 
     def _add(self, path):
@@ -659,7 +536,7 @@ class SpacePage(Page):
         self.state.navigate.emit("scan")
 
     def _side(self, *_):
-        a = self.state.analysis
+        a = self.a
         clear_layout(self.side_rows)
         if not a:
             return
@@ -714,20 +591,22 @@ SAFETY = {"safe": ("Safe to clean", "ok"), "caution": ("Use with care", "warn"),
                                                                                          "muted")}
 
 
-SYSTEM_TABS = [("hidden", "Hidden system space"), ("appdata", "Heavy app data")]
+SYSTEM_TABS = [("hidden", "Hidden system space"), ("appdata", "Heavy app data"), ("leftovers", "App leftovers")]
 
 
 class SystemPage(Page):
     def __init__(self, state: AppState):
-        super().__init__(state, "System", "Space Windows keeps out of sight, and heavy app data no catalog knows "
-                                          "about. Each item explains what it is before anything is changed.")
+        super().__init__(state, "Windows & apps", "Space Windows keeps out of sight, heavy app data no catalog knows "
+                                                  "about, and what uninstalled apps leave behind. Each item explains "
+                                                  "what it is before anything is changed.")
         self.refresh_btn = button("Refresh", "refresh")
         self.refresh_btn.clicked.connect(self.start)
         self.actions.addWidget(self.refresh_btn)
-        self.summary = Callout("Measuring hidden system space...", "info", "eye-off")
-        self.body.addWidget(self.summary)
-        self.tabs = TabSet(self.body, state.settings, "system", SYSTEM_TABS)
+        self.tabs = TabSet(self.body, state.settings, "system", SYSTEM_TABS, plain={"leftovers"})
         self.tabs.mode_changed.connect(lambda _m: self._render())
+        self.summary = Callout("Measuring hidden system space...", "info", "eye-off")
+        self.tabs.layout("hidden").addWidget(self.summary)
+        self.tabs.layout("leftovers").addWidget(InspectPanel(self, ["leftovers"], min_height=560), 1)
         self.s_hidden = Section(self.tabs.layout("hidden"), "Hidden system space",
                                 "Recycle Bin, hibernation and page files, old Windows installs, crash dumps, update "
                                 "caches and more. Each one offers the gentlest way to reclaim it.",

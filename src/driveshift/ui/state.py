@@ -36,14 +36,14 @@ class Activity:
 
 # background tools started through run_tool(): title and the page that shows them
 TOOL_INFO = {
-    "budgets": ("Checking folder budgets", "tools"),
-    "projects": ("Scanning project output", "tools"),
-    "health": ("Running PC health checks", "tools"),
-    "leftovers": ("Looking for app leftovers", "inspect"),
-    "leftovers-auto": ("Checking for app leftovers", "inspect"),
-    "footprint": ("Measuring project footprint", "inspect"),
-    "share-review": ("Reviewing files for Safe Share", "inspect"),
-    "share-export": ("Exporting clean copies", "inspect"),
+    "budgets": ("Checking folder limits", "health"),
+    "projects": ("Scanning project output", "projects"),
+    "health": ("Running PC health checks", "health"),
+    "leftovers": ("Looking for app leftovers", "system"),
+    "leftovers-auto": ("Checking for app leftovers", "system"),
+    "footprint": ("Measuring project space", "projects"),
+    "share-review": ("Reviewing files for safe sharing", "privacy"),
+    "share-export": ("Exporting clean copies", "privacy"),
     "secrets": ("Scanning for secrets", "privacy"),
     "release": ("Checking for updates", "about"),
 }
@@ -336,7 +336,7 @@ class AppState(QObject):
         if self._alive("_ins_w") or self._alive("_hid_w"):
             out.append(Activity("insights", "Checking hidden system space", "Finishes on its own", "system"))
         if self.watchdog_running:
-            out.append(Activity("watchdog", "Watchdog scan", "Finishes on its own", "watchdog"))
+            out.append(Activity("watchdog", "Security scan", "Finishes on its own", "watchdog"))
         if self._alive("_pv_w"):
             out.append(Activity("privacy", "Reading privacy traces", "Finishes on its own", "privacy"))
         for key in list(self._tool_workers):
@@ -382,7 +382,7 @@ class AppState(QObject):
             count = len(changes.added) + len(changes.sensors)
             if count:
                 items = (*changes.sensors, *changes.added)
-                self.tray_notice.emit("Watchdog changes", "\n".join(items[:3]) + (f"\n+{count - 3} more" if count > 3 else ""))
+                self.tray_notice.emit("Security changes", "\n".join(items[:3]) + (f"\n+{count - 3} more" if count > 3 else ""))
         self.watchdog_done.emit(report)
 
     @property

@@ -1,4 +1,4 @@
-"""Tools for folder budgets, project output, and Windows health."""
+"""PC health (Windows checks, folder limits) and Projects (build output, space breakdown) pages."""
 
 from __future__ import annotations
 
@@ -11,8 +11,10 @@ from ..core import health, scanner, storage_tools
 from ..core.catalog import CatalogEntry
 from ..core.fsutil import human_size
 from ..core.winapi import open_in_explorer
+from .inspection_page import InspectPanel
 from .pages import Page
-from .widgets import (Card, ElidedLabel, Segmented, StorageBar, button, clear_layout, divider, hbox, label)
+from .sections import TabSet
+from .widgets import (Card, ElidedLabel, StorageBar, button, clear_layout, divider, hbox, label)
 from . import theme
 
 
@@ -25,37 +27,61 @@ def _disk_text(disk: dict) -> str:
     return " · ".join(parts)
 
 
-class ToolsPage(Page):
-    def __init__(self, state):
-        super().__init__(state, "Tools", "Set folder limits, review project output, and check Windows health.")
-        self.nav = Segmented([("budgets", "Folder budgets"), ("projects", "Project cleanup"), ("health", "PC health")])
-        self.body.addLayout(hbox(self.nav, None))
-        self.cards = {}
-        for key in ("budgets", "projects", "health"):
-            card = self.cards[key] = Card((20, 16, 20, 16), 12)
-            self.body.addWidget(card)
-        self.body.addStretch(1)
-        self.nav.changed.connect(self._show)
-        self.listen(state.tool_changed, self._tool_changed)
-        self.listen(state.tools_requested, self.nav.set_value)
-        self._show(self.nav.value())
+class _CardTabs(Page):
+    """A page of tabs whose panels are cards redrawn from the shared tool results."""
 
-    def on_show(self):
-        if self.nav.value() == "budgets" and "budgets" not in self.state.tool_results:
-            self.state.check_budgets()
+    TABS: list[tuple[str, str]] = []
+
+    def __init__(self, state, title, subtitle, extra_panels: dict | None = None):
+        super().__init__(state, title, subtitle, scroll=True)
+        self.tabs = TabSet(self.body, state.settings, self.KEY, self.TABS, plain={k for k, _ in self.TABS})
+        self.cards = {}
+        for key, _ in self.TABS:
+            if extra_panels and key in extra_panels:
+                self.tabs.layout(key).addWidget(extra_panels[key](self), 1)
+                continue
+            card = self.cards[key] = Card((20, 16, 20, 16), 12)
+            self.tabs.layout(key).addWidget(card)
+        self.body.addStretch(1)
+        self.tabs.changed.connect(self._show)
+        self.listen(state.tool_changed, self._tool_changed)
+        self._show(self.tabs.current())
 
     def _tool_changed(self, key):
-        if key == self.nav.value():
+        if key in self.cards:
             self._show(key)
 
     def _show(self, key):
-        for tab, card in self.cards.items():
-            card.setVisible(tab == key)
-        card = self.cards[key]
+        card = self.cards.get(key)
+        if card is None:
+            return
         clear_layout(card.lay)
-        {"budgets": self._budgets, "projects": self._projects, "health": self._health}[key](card)
+        getattr(self, "_" + key)(card)
         if error := self.state.tool_errors.get(key):
             card.add(label(f"Could not finish · {error}", "secondary", wrap=True))
+
+
+class HealthPage(_CardTabs):
+    KEY = "health"
+    TABS = [("health", "Windows health"), ("budgets", "Folder limits")]
+
+    def __init__(self, state):
+        super().__init__(state, "PC health", "Read-only checks of memory, battery, drives and PATH, plus size limits "
+                                             "for folders you want to keep an eye on.")
+        self.listen(state.tools_requested, self._request)
+
+    def _request(self, key):
+        self.tabs.select(key)
+
+    def on_show(self):
+        if self.tabs.current() == "budgets" and "budgets" not in self.state.tool_results:
+            self.state.check_budgets()
+
+    def _show(self, key):
+        super()._show(key)
+        if key == "budgets" and self.isVisible() and "budgets" not in self.state.tool_results \
+                and not self.state.tool_running("budgets"):
+            self.state.check_budgets()
 
     def _budgets(self, card):
         busy = self.state.tool_running("budgets")
@@ -115,49 +141,6 @@ class ToolsPage(Page):
             except OSError as exc:
                 QMessageBox.warning(self, "Could not save budget", str(exc))
 
-    def _projects(self, card):
-        busy = self.state.tool_running("projects")
-        scan = button("Scanning…" if busy else "Choose project", "folder", "primary")
-        scan.clicked.connect(self._choose_project)
-        scan.setEnabled(not busy)
-        card.add(hbox(label("Rebuildable project folders", "section"), None, scan))
-        result = self.state.tool_results.get("projects")
-        if not result:
-            card.add(label("Choose a project root to preview the build output and caches DriveShift recognizes.",
-                           "secondary", wrap=True))
-            return
-        root, outputs = result
-        card.add(ElidedLabel(root, "secondary"))
-        if not outputs:
-            card.add(label("No supported project output found.", "secondary"))
-        for item in outputs:
-            inspect = button("Open", "external", "ghost")
-            inspect.clicked.connect(lambda _=False, p=item.path: open_in_explorer(p))
-            clean = button("Clean…", "trash")
-            clean.setEnabled(not busy and item.size > 0)
-            clean.clicked.connect(lambda _=False, r=root, output=item: self._clean_project(r, output))
-            card.add(divider())
-            name = os.path.relpath(item.path, root)
-            card.add(hbox(ElidedLabel(f"{name} · {item.project_type}", "strong"),
-                          label(human_size(item.size), "size"), inspect, clean))
-
-    def _choose_project(self):
-        root = QFileDialog.getExistingDirectory(self, "Choose a project root")
-        if root:
-            self._scan_project(root)
-
-    def _scan_project(self, root):
-        self.state.run_tool("projects", lambda p: (p, storage_tools.scan_project(p)), root)
-
-    def _clean_project(self, root, output):
-        title = f"{output.project_type} · {os.path.relpath(output.path, root)}"
-        entry = CatalogEntry(id="project-output", name=title, category="dev", paths=[output.path], clean_safe=True,
-                             clean_note="Rebuildable project output. The next build may take longer.",
-                             move=False, processes=list(output.processes))
-        self.state.clean([scanner.ScanItem(output.path, entry, scanner.classify(output.path)[0], size=output.size)],
-                         project_root=root)
-        self._scan_project(root)
-
     def _health(self, card):
         busy = self.state.tool_running("health")
         check = button("Checking…" if busy else "Run checks", "refresh", "primary")
@@ -215,3 +198,56 @@ class ToolsPage(Page):
                     out.write(self._report())
             except OSError as exc:
                 QMessageBox.warning(self, "Could not export report", str(exc))
+
+
+class ProjectsPage(_CardTabs):
+    KEY = "projects"
+    TABS = [("projects", "Build output"), ("footprint", "Space breakdown")]
+
+    def __init__(self, state):
+        super().__init__(state, "Projects", "Find rebuildable build output and caches inside a code project, and see "
+                                            "where a project spends its space.",
+                         {"footprint": lambda page: InspectPanel(page, ["footprint"], min_height=560)})
+
+    def _projects(self, card):
+        busy = self.state.tool_running("projects")
+        scan = button("Scanning…" if busy else "Choose project", "folder", "primary")
+        scan.clicked.connect(self._choose_project)
+        scan.setEnabled(not busy)
+        card.add(hbox(label("Rebuildable project folders", "section"), None, scan))
+        result = self.state.tool_results.get("projects")
+        if not result:
+            card.add(label("Choose a project root to preview the build output and caches DriveShift recognizes.",
+                           "secondary", wrap=True))
+            return
+        root, outputs = result
+        card.add(ElidedLabel(root, "secondary"))
+        if not outputs:
+            card.add(label("No supported project output found.", "secondary"))
+        for item in outputs:
+            inspect = button("Open", "external", "ghost")
+            inspect.clicked.connect(lambda _=False, p=item.path: open_in_explorer(p))
+            clean = button("Clean…", "trash")
+            clean.setEnabled(not busy and item.size > 0)
+            clean.clicked.connect(lambda _=False, r=root, output=item: self._clean_project(r, output))
+            card.add(divider())
+            name = os.path.relpath(item.path, root)
+            card.add(hbox(ElidedLabel(f"{name} · {item.project_type}", "strong"),
+                          label(human_size(item.size), "size"), inspect, clean))
+
+    def _choose_project(self):
+        root = QFileDialog.getExistingDirectory(self, "Choose a project root")
+        if root:
+            self._scan_project(root)
+
+    def _scan_project(self, root):
+        self.state.run_tool("projects", lambda p: (p, storage_tools.scan_project(p)), root)
+
+    def _clean_project(self, root, output):
+        title = f"{output.project_type} · {os.path.relpath(output.path, root)}"
+        entry = CatalogEntry(id="project-output", name=title, category="dev", paths=[output.path], clean_safe=True,
+                             clean_note="Rebuildable project output. The next build may take longer.",
+                             move=False, processes=list(output.processes))
+        self.state.clean([scanner.ScanItem(output.path, entry, scanner.classify(output.path)[0], size=output.size)],
+                         project_root=root)
+        self._scan_project(root)

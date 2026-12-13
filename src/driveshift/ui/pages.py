@@ -178,8 +178,8 @@ class DashboardPage(Page):
         self.story_storage = label("", "secondary", wrap=True)
         self.story_watchdog = label("", "secondary", wrap=True)
         self.story_health = label("", "secondary", wrap=True)
-        for key, text, line in (("scan", "Folders", self.story_storage), ("watchdog", "Watchdog", self.story_watchdog),
-                                ("tools", "Tools", self.story_health)):
+        for key, text, line in (("scan", "Large folders", self.story_storage), ("watchdog", "Security", self.story_watchdog),
+                                ("health", "PC health", self.story_health)):
             jump = button(text, "arrow-right", "ghost")
             jump.clicked.connect(lambda _=False, page=key: self._open_story_panel(page))
             row = QHBoxLayout()
@@ -239,7 +239,7 @@ class DashboardPage(Page):
 
     def _open_story_panel(self, page: str) -> None:
         self.state.navigate.emit(page)
-        if page == "tools":
+        if page == "health":
             self.state.tools_requested.emit("health")
 
     def _refresh_story(self, *_):
@@ -253,10 +253,10 @@ class DashboardPage(Page):
             self.story_storage.setText("No tracked folder growth to highlight. Compare your saved scans below.")
         changes = self.state.watchdog_changes
         if changes and changes.previous is not None:
-            self.story_watchdog.setText(f"Watchdog observed {len(changes.added)} new entries and "
+            self.story_watchdog.setText(f"The security scan observed {len(changes.added)} new entries and "
                                         f"{len(changes.sensors)} new camera or microphone records since its previous scan.")
         else:
-            self.story_watchdog.setText("Watchdog needs two saved scans to show changes.")
+            self.story_watchdog.setText("Security needs two saved scans to show changes.")
         health = self.state.tool_results.get("health", {})
         memory = health.get("memory")
         if memory and memory.get("limit"):
@@ -325,10 +325,10 @@ class DashboardPage(Page):
             self.state.navigate.emit("scan")
             self.state.folder_requested.emit(path)
         elif os.path.isdir(path) and not self.state.analysis_running:
-            self.state.navigate.emit("space")
+            self.state.navigate.emit("drives")
             self.state.start_analysis(path)
         else:
-            message = "Wait for the current Space map scan to finish." if self.state.analysis_running else (
+            message = "Wait for the current deep scan to finish." if self.state.analysis_running else (
                 "This folder is no longer available at the saved path.")
             QMessageBox.information(self, "DriveShift", message)
 
@@ -619,7 +619,7 @@ class Inspector(QFrame):
             b.clicked.connect(lambda: st.restore_item(it))
             lay.addWidget(b)
         elif it.status == scanner.BROKEN:
-            b = button("Repair on the Links page", "wrench", "primary")
+            b = button("Repair in Moved folders", "wrench", "primary")
             b.clicked.connect(lambda: st.navigate.emit("links"))
             lay.addWidget(b)
         row = QHBoxLayout()
@@ -640,7 +640,7 @@ class Inspector(QFrame):
 
 class ScanPage(Page):
     def __init__(self, state: AppState):
-        super().__init__(state, "Folders", "Large folders found on this PC. Moving one leaves a link behind, so "
+        super().__init__(state, "Large folders", "Large folders found on this PC. Moving one leaves a link behind, so "
                                            "programs keep working.", scroll=False)
         add = button("Add folder", "folder-plus")
         add.clicked.connect(self._add_folder)
@@ -838,7 +838,7 @@ class LinksPage(Page):
     COLS = ["Status", "Folder", "Stored on", "Type"]
 
     def __init__(self, state: AppState):
-        super().__init__(state, "Links", "Every relocated folder, checked to make sure programs still reach their "
+        super().__init__(state, "Moved folders", "Every relocated folder, checked to make sure programs still reach their "
                                          "data.", scroll=False)
         find = button("Find broken links", "search")
         find.setToolTip("Search a folder (4 levels deep) for links whose target is missing")
@@ -870,7 +870,7 @@ class LinksPage(Page):
         self.table.itemSelectionChanged.connect(self._sel_changed)
         self.body.addWidget(self.table, 1)
         self.empty = EmptyState("link", "No relocated folders yet",
-                                "Folders you move from the Folders page appear here, so you can verify, repair or "
+                                "Folders you move from Large folders appear here, so you can verify, repair or "
                                 "undo them.")
         self.body.addWidget(self.empty, 1)
         self.rows: list[verify.LinkStatus] = []

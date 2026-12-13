@@ -1,4 +1,4 @@
-"""Local app and project inspection and Safe Share workflows."""
+"""App leftovers, project footprint and Safe Share panels, embedded in the System, Projects and Privacy pages."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, Q
 
 from ..core import inspection, safe_share
 from ..core.winapi import open_in_explorer
-from .pages import Page, make_table
+from .pages import make_table
 from .widgets import Card, ElidedLabel, SearchField, Segmented, button, hbox, label
 
 
@@ -35,25 +35,43 @@ def _vertical(widget: QWidget) -> QVBoxLayout:
     return layout
 
 
-class InspectionPage(Page):
-    def __init__(self, state):
-        super().__init__(state, "Inspect", "Review files, app leftovers, and sharing details on this PC.", scroll=False)
-        self.tabs = Segmented(_TABS)
-        self.body.addLayout(hbox(self.tabs, None))
+class InspectPanel(QWidget):
+    """Leftovers, project footprint and Safe Share tools, embedded in the page they belong to.
+
+    ``kinds`` picks the tools to show; with more than one a small tab bar switches between them. ``page`` owns the
+    signal connections, so they are dropped with the page when the theme rebuilds the window."""
+
+    def __init__(self, page, kinds: list[str], min_height: int = 0):
+        super().__init__()
+        self.page = page
+        self.state = page.state
+        self.kinds = list(kinds)
+        outer = _vertical(self)
+        if min_height:
+            self.setMinimumHeight(min_height)
+        names = dict(_TABS)
+        self.tabs = Segmented([(k, names[k]) for k in self.kinds])
+        if len(self.kinds) > 1:
+            outer.addLayout(hbox(self.tabs, None))
         self.stack = QStackedWidget()
-        self.body.addWidget(self.stack, 1)
+        outer.addWidget(self.stack, 1)
         self.panes = {}
         self.inputs = {}
         self.controls = {}
-        for key in _SCAN_TABS:
-            self._scan_pane(key)
-        self._share_pane()
+        for key in self.kinds:
+            if key == "share":
+                self._share_pane()
+            else:
+                self._scan_pane(key)
         self.tabs.changed.connect(self._select_tab)
-        self._select_tab(self.state.inspect_inputs.get(("view", 0), "leftovers"))
-        self.listen(state.tool_changed, self._tool_changed)
-        for key in _SCAN_TABS:
-            self._refresh_scan(key)
-        self._refresh_share()
+        last = self.state.inspect_inputs.get(("view", 0))
+        self._select_tab(last if last in self.kinds else self.kinds[0])
+        page.listen(self.state.tool_changed, self._tool_changed)
+        for key in self.kinds:
+            if key == "share":
+                self._refresh_share()
+            else:
+                self._refresh_scan(key)
 
     def _select_tab(self, key: str) -> None:
         self.state.inspect_inputs[("view", 0)] = key
@@ -179,10 +197,10 @@ class InspectionPage(Page):
 
     def _tool_changed(self, key: str):
         if key == "leftovers-auto":
-            self._refresh_scan("leftovers")
-        elif key in _SCAN_TABS:
+            key = "leftovers"
+        if key in self.controls:
             self._refresh_scan(key)
-        elif key in ("share-review", "share-export"):
+        elif key in ("share-review", "share-export") and "share" in self.panes:
             self._refresh_share()
 
     def _refresh_scan(self, key: str):

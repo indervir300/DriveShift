@@ -275,8 +275,12 @@ class TabSet(QObject):
     mode_changed = Signal(str)   # "list" | "grid"
 
     def __init__(self, body: QVBoxLayout, settings, page_key: str, tabs: list[tuple[str, str]],
-                 default_mode: str = "list", extra: QWidget | None = None):
+                 default_mode: str = "list", extra: QWidget | None = None, plain: set[str] | frozenset = frozenset(),
+                 stretch: bool = False):
+        """``plain`` tabs have no list/grid view (a form or a table), so the view switch hides on them.
+        ``stretch`` lets panels take the page's free height (for pages that do not scroll)."""
         super().__init__()
+        self.plain = set(plain)
         self.settings = settings
         self.page_key = page_key
         self.labels = dict(tabs)
@@ -295,7 +299,7 @@ class TabSet(QObject):
             lay = QVBoxLayout(w)
             lay.setContentsMargins(0, 0, 0, 0)
             lay.setSpacing(12)
-            body.addWidget(w)
+            body.addWidget(w, 1 if stretch else 0)
             self.panels[key], self.layouts[key] = w, lay
         last = (settings.extra.get("tabs") or {}).get(page_key)
         self.bar.set_value(last if last in self.panels else tabs[0][0])
@@ -316,6 +320,12 @@ class TabSet(QObject):
         text = self.labels[key] + (f"  {n}" if n else "")
         self.bar.buttons[key].setText(text)
 
+    def select(self, key: str) -> None:
+        """Switch tabs from code (for example a link from another page)."""
+        if key in self.panels and key != self.current():
+            self.bar.set_value(key)
+            self._pick(key)
+
     def _pick(self, key: str) -> None:
         tabs = dict(self.settings.extra.get("tabs") or {})
         tabs[self.page_key] = key
@@ -330,3 +340,4 @@ class TabSet(QObject):
     def _show(self, key: str) -> None:
         for k, w in self.panels.items():
             w.setVisible(k == key)
+        self.toggle.setVisible(key not in self.plain)

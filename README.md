@@ -18,15 +18,15 @@ background activity. All of this ships as one portable `.exe`.
 
 ![DriveShift overview](docs/screenshot-dashboard.png)
 
-| Folders                              | Moving a folder                            | Light theme                               |
+| Large folders                        | Moving a folder                            | Light theme                               |
 | ------------------------------------ | ------------------------------------------ | ----------------------------------------- |
 | ![Folders](docs/screenshot-scan.png) | ![Move progress](docs/screenshot-move.png) | ![Light theme](docs/screenshot-light.png) |
 
-| Space map                               | Games                               | Hidden system space                   |
+| Drives · Space map                      | Games                               | Hidden system space                   |
 | --------------------------------------- | ----------------------------------- | ------------------------------------- |
 | ![Space map](docs/screenshot-space.png) | ![Games](docs/screenshot-games.png) | ![System](docs/screenshot-system.png) |
 
-| Watchdog                                  | Privacy                                 |
+| Security                                  | Privacy                                 |
 | ----------------------------------------- | --------------------------------------- |
 | ![Watchdog](docs/screenshot-watchdog.png) | ![Privacy](docs/screenshot-privacy.png) |
 
@@ -55,18 +55,20 @@ Each sidebar page, in order:
 | Page | What it does |
 |---|---|
 | **Overview** | System drive health, the free-space trend over the last day, the biggest movable folders, and quick actions. |
-| **Folders** | 50+ known space hogs (Unreal Zen/DDC, npm/pnpm/Yarn/Bun, pip/uv/Poetry/Conda, Hugging Face/Ollama models, Gradle/Maven/Android SDK/AVDs, NuGet, Go, Cargo, VS Code/Cursor extensions, Playwright/Cypress browsers, Docker/WSL disks, GPU shader caches, Temp and more). It shows their sizes and growth and offers move, undo and clean. You can add any folder. |
+| *Storage* | |
+| **Drives** | Drive tiles laid out like **This PC** in File Explorer (drive icon, usage bar that turns red past 90%, "free of total"). Click a drive (or **Scan a folder…**) for a **deep scan**, then switch between two views of the same result. **Folder tree** is a size tree you expand level by level, sorted largest first, with share-of-parent bars, file and folder counts and last-changed dates; the largest branch opens automatically. **Space map** is a clickable treemap beside the largest files, folders untouched for 6+ months and a breakdown by file type. Right-click anything to open, copy, rescan, move, or add it to Large folders. |
+| **Large folders** | 50+ known space hogs (Unreal Zen/DDC, npm/pnpm/Yarn/Bun, pip/uv/Poetry/Conda, Hugging Face/Ollama models, Gradle/Maven/Android SDK/AVDs, NuGet, Go, Cargo, VS Code/Cursor extensions, Playwright/Cypress browsers, Docker/WSL disks, GPU shader caches, Temp and more). It shows their sizes and growth and offers move, undo and clean. You can add any folder. |
 | **Games** | Steam (all libraries), Epic, GOG, Ubisoft Connect, Xbox app, EA, Battle.net, Riot, Rockstar and others. For each game: the hidden data (shader caches, Workshop mods, cloud saves, Unreal `Saved` folders, Unity `LocalLow`), plus saves left by uninstalled games. Saves and settings are never offered for cleaning. |
-| **Drives** | Drive tiles laid out like **This PC** in File Explorer (drive icon, usage bar that turns red past 90%, "free of total"). Click a drive for a **deep scan**: a size tree you can expand level by level, sorted largest first, with share-of-parent bars, file and folder counts and last-changed dates. The largest branch opens automatically. Right-click a row to open, copy, rescan, move, or add it to Folders. |
-| **Space map** | The same scan engine as Drives, drawn as a clickable treemap. It also lists the largest files, folders untouched for 6+ months, a breakdown by file type, and how much space was unreadable (restore points, protected files). Drives and Space map share their results. |
-| **System** | Hidden system space: Recycle Bin, hibernation and page files, `Windows.old`, crash dumps, Delivery Optimization, WinSxS, reserved storage, driver store, search index, restore points. Each one offers the gentlest fix: the Windows setting that manages it, Windows' own tool (DISM, powercfg), or a checked clean job. It also lists heavy AppData folders that no catalog entry knows about. |
-| **Tools** | Folder budgets (size limits with tray alerts), project cleanup (rebuildable `node_modules`, `target`, `build`, … per project), and PC health (memory, battery, drive health, recent app errors, PATH doctor, redacted report export). |
-| **Inspect** | App leftovers (files and startup entries left by uninstalled apps), project footprint (source vs dependencies vs assets vs build output), and **Safe Share** (inspects file metadata and exports clean copies as a ZIP). |
-| **Watchdog** | Which apps used the camera, microphone, location or screen capture. Programs with live connections or open ports. Everything that starts automatically, including malware hiding places (Winlogon, IFEO, AppInit, WMI). Remote-access and monitoring tools, browser extensions with broad permissions, hosts, proxy, RDP and Defender status. Every finding comes with a plain reason. |
-| **Privacy** | Activity traces Windows keeps (UserAssist, BAM, Timeline, jump lists, ShellBags, thumbnail cache, Recall snapshots, …) and data-sharing switches. Clearing always makes a backup first, so it can be restored. |
-| **Links** | Checks every relocation and repairs missing links, recreated folders (merged back), wrong targets and dangling links. It can also search any folder for broken links. |
+| **Windows & apps** | Three tabs. **Hidden system space**: Recycle Bin, hibernation and page files, `Windows.old`, crash dumps, Delivery Optimization, WinSxS, reserved storage, driver store, search index, restore points, each with the gentlest fix (the Windows setting that manages it, Windows' own tool such as DISM or powercfg, or a checked clean job). **Heavy app data**: AppData folders no catalog entry knows about. **App leftovers**: files and startup entries left by uninstalled apps. |
 | **Clean up** | Empties caches that programs rebuild by themselves. This is never a default action: you get a warning and must tick a confirmation box. |
+| *Maintenance* | |
+| **Projects** | **Build output**: rebuildable `node_modules`, `target`, `build`, … inside a project, with clean. **Space breakdown**: source vs dependencies vs assets vs build output vs caches. |
+| **PC health** | **Windows health**: memory, battery, drive health, recent app errors, PATH doctor, redacted report export. **Folder limits**: size limits per folder with tray alerts. |
+| **Moved folders** | Checks every relocation and repairs missing links, recreated folders (merged back), wrong targets and dangling links. It can also search any folder for broken links. |
 | **History** | Every operation, with undo for moves. |
+| *Protection* | |
+| **Security** | Which apps used the camera, microphone, location or screen capture. Programs with live connections or open ports. Everything that starts automatically, including malware hiding places (Winlogon, IFEO, AppInit, WMI). Remote-access and monitoring tools, browser extensions with broad permissions, hosts, proxy, RDP and Defender status. Every finding comes with a plain reason. |
+| **Privacy** | Activity traces Windows keeps (UserAssist, BAM, Timeline, jump lists, ShellBags, thumbnail cache, Recall snapshots, …), data-sharing switches and privacy profiles. Clearing always makes a backup first, so it can be restored. **Safe sharing** checks a folder for secrets and exports clean copies of photos and Office files with their metadata removed. |
 | **Settings / About** | Theme, target drive, robocopy threads, tray and autostart, low-space limit, signed update check. |
 
 Things that apply everywhere:
@@ -78,8 +80,8 @@ Things that apply everywhere:
 - **Scans keep running while you browse:** every running scan is listed in the **activity panel** in the bottom-right
   corner, with live progress, a Cancel button per task, Cancel all, and a link to the page that shows the result.
   A deep scan that finishes while you are on another page shows a toast with a **View** button.
-- **Native-feeling UI:** Windows 11 style, a sidebar grouped into Storage, Tools and Protection, grid or list view
-  on Folders, Games and Drives (remembered per page), dark and light themes with a matching title bar, Lucide
+- **Native-feeling UI:** Windows 11 style, a sidebar grouped into Storage, Maintenance and Protection. Long pages
+  are split into tabs, and lists can be shown as a grid or a list (remembered per page), dark and light themes with a matching title bar, Lucide
   icons, toasts with Undo, and **Ctrl+K** quick jump to any page, action or folder.
 - **Data-driven catalog:** you add a program with a few lines of JSON. No code needed.
 
@@ -207,10 +209,10 @@ admin-only path (for example ProgramData), `JobController` writes the job to a f
 
 | Engine | Used by | Notes |
 |---|---|---|
-| `scanner.discover` + `measure` | Folders, Overview | Catalog paths only, measured in parallel (6 threads). |
-| `analyzer.analyze` | Drives, Space map, `analyze` CLI | One full pass. Keeps a folded size tree: the 48 largest children per folder, tiny items folded into "smaller items", and only files ≥ 64 MB listed by name. Also collects the top 200 files, cold folders and file-type totals. |
+| `scanner.discover` + `measure` | Large folders, Overview | Catalog paths only, measured in parallel (6 threads). |
+| `analyzer.analyze` | Drives (tree and map views), `analyze` CLI | One full pass. Keeps a folded size tree: the 48 largest children per folder, tiny items folded into "smaller items", and only files ≥ 64 MB listed by name. Also collects the top 200 files, cold folders and file-type totals. |
 | `games.*` | Games | Launcher manifests, registry and VDF files. |
-| `insights` / `analyzer.discover_hidden` | System | Known Windows locations plus unknown heavy AppData. |
+| `insights` / `analyzer.discover_hidden` | Windows & apps | Known Windows locations plus unknown heavy AppData. |
 
 ## Project layout
 
@@ -253,12 +255,13 @@ DriveShift/
 │  │  ├─ activity.py        bottom-right activity pill and panel (reads AppState.activities())
 │  │  ├─ state.py           AppState: shared results, signals, actions
 │  │  ├─ workers.py         QThread workers (scan, analyze, games, generic function) and JobController
-│  │  ├─ pages.py           Page base class + Overview, Folders, Links, Clean up, History, Settings, About
-│  │  ├─ pages2.py          Games, Space map, System
-│  │  ├─ pages3.py          Watchdog, Privacy
-│  │  ├─ drives_page.py     Drives: drive tiles + deep-scan size tree
-│  │  ├─ tools_page.py      Tools: budgets, project cleanup, PC health
-│  │  ├─ inspection_page.py Inspect: leftovers, project footprint, Safe Share
+│  │  ├─ pages.py           Page base class + Overview, Large folders, Moved folders, Clean up, History, Settings, About
+│  │  ├─ pages2.py          Games, Windows & apps, the Space map view
+│  │  ├─ pages3.py          Security (watchdog), Privacy
+│  │  ├─ drives_page.py     Drives: drive tiles + deep scan (folder tree / space map views)
+│  │  ├─ sections.py        TabSet, Section and Entry: tabs and list/grid views shared by several pages
+│  │  ├─ tools_page.py      PC health (checks, folder limits), Projects
+│  │  ├─ inspection_page.py Leftovers, project space and Safe Share panels
 │  │  ├─ dialogs.py         OperationDialog (review → run → result), clean confirmation
 │  │  ├─ treemap.py         squarified treemap widget
 │  │  ├─ widgets.py         Card, StorageBar, Segmented, ElidedLabel, Callout, EmptyState, Toast, helpers
@@ -310,7 +313,7 @@ Everything lives in `%LOCALAPPDATA%\DriveShift`, or in `%DRIVESHIFT_HOME%` when 
 | File / folder | Contents |
 |---|---|
 | `settings.json` | Theme, target root, threads, and `extra` (tray, budgets, custom folders, sidebar state, …) |
-| `history.jsonl` | One JSON line per operation; the source of undo and Links verification |
+| `history.jsonl` | One JSON line per operation; the source of undo and Moved folders verification |
 | `snapshots.jsonl` | Folder sizes and free space per scan (at most hourly; the last 120 are kept) |
 | `game-snapshots.jsonl` | Game size history |
 | `watchdog-snapshots.json` | Watchdog baseline for change alerts |
@@ -319,7 +322,7 @@ Everything lives in `%LOCALAPPDATA%\DriveShift`, or in `%DRIVESHIFT_HOME%` when 
 | `jobs\` | Job and status files exchanged with the elevated helper |
 | Privacy backup folder | `.reg` exports and moved files from privacy clears, used for restore |
 
-Drive scan results (Drives and Space map) are kept only in memory for the current session.
+Drive scan results (Drives) are kept only in memory for the current session.
 
 ## Testing
 

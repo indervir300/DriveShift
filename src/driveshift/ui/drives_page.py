@@ -1,10 +1,9 @@
-"""Drives: Windows-style drive tiles and an in-depth, expandable size tree.
+"""Drives: Windows-style drive tiles and a deep scan shown two ways.
 
 The tiles mirror File Explorer's "This PC" view (drive icon, label, usage bar and
-"free of total"). Picking a drive runs the same full analysis the Space map uses, so a
-scan from either page fills both. The result is shown as a tree in which every level is
-sorted by size, with a share-of-parent bar, so the folders and files that fill a disk can
-be followed down from the root.
+"free of total"). Picking a drive runs a full analysis. Its result can be read as a
+folder tree, where every level is sorted by size with a share-of-parent bar, or as a
+space map (treemap plus largest files, untouched folders and file types).
 """
 
 from __future__ import annotations
@@ -24,8 +23,9 @@ from ..core.scanner import ScanItem
 from ..core.winapi import DriveInfo, list_drives, open_in_explorer, system_drive
 from . import theme
 from .pages import Page
+from .pages2 import SpaceMap
 from .state import AppState
-from .widgets import Card, ElidedLabel, EmptyState, StorageBar, ViewToggle, button, hbox, label
+from .widgets import Card, ElidedLabel, EmptyState, Segmented, StorageBar, ViewToggle, button, hbox, label
 
 FULL_WARN = 0.90          # Explorer turns the bar red past this share used
 NODE_ROLE = Qt.UserRole
@@ -233,21 +233,23 @@ class DrivesPage(Page):
         rl.setSpacing(10)
         self.r_title = label("", "section")
         self.r_summary = ElidedLabel("", "secondary", Qt.ElideRight)
+        self.view = Segmented([("tree", "Folder tree"), ("map", "Space map")])
+        self.view.set_value((self.state.settings.extra.get("view_modes") or {}).get("drives-result", "tree"))
+        self.view.changed.connect(self._set_view)
         self.expand_btn = button("Expand largest", "chevron-down", "ghost",
                                  tooltip="Open the biggest folder at each level")
         self.expand_btn.clicked.connect(self._expand_largest)
         self.collapse_btn = button("Collapse all", "chevron-right", "ghost")
         self.rescan_btn = button("Rescan", "refresh")
         self.rescan_btn.clicked.connect(lambda: self.scan(self._result_root()))
-        self.map_btn = button("Open in Space map", "pie-chart", "ghost")
-        self.map_btn.clicked.connect(self._to_space_map)
-        head = hbox(self.r_title, 12, spacing=8)
-        head.addWidget(self.r_summary, 1)
-        head.addWidget(self.expand_btn)
-        head.addWidget(self.collapse_btn)
-        head.addWidget(self.map_btn)
-        head.addWidget(self.rescan_btn)
-        rl.addLayout(head)
+        rl.addLayout(hbox(self.r_title, 12, self.view, None, self.rescan_btn, spacing=8))
+        sub = hbox(spacing=8)
+        sub.addWidget(self.r_summary, 1)
+        sub.addWidget(self.expand_btn)
+        sub.addWidget(self.collapse_btn)
+        rl.addLayout(sub)
+        self.views = QStackedWidget()
+        rl.addWidget(self.views, 1)
 
         self.tree = QTreeWidget()
         self.tree.setObjectName("SizeTree")
@@ -269,8 +271,11 @@ class DrivesPage(Page):
         for col, width in ((C_SIZE, 96), (C_SHARE, 190), (C_FILES, 90), (C_FOLDERS, 80), (C_CHANGED, 110)):
             h.setSectionResizeMode(col, QHeaderView.Interactive)
             self.tree.setColumnWidth(col, width)
-        rl.addWidget(self.tree, 1)
+        self.views.addWidget(self.tree)
+        self.space = SpaceMap(self)
+        self.views.addWidget(self.space)
         self.stack.addWidget(res)
+        self._set_view(self.view.value(), save=False)
 
         self.listen(state.analysis_started, self._started)
         self.listen(state.analysis_progress, self._progress)
@@ -374,7 +379,7 @@ class DrivesPage(Page):
     def _done(self, a) -> None:
         self._busy(False)
         if a is getattr(self, "_analysis", None):
-            return  # re-announced for the Space map; already on screen
+            return
         self.selected = a.root.path
         self._show(a)
         self._tiles()
@@ -406,6 +411,25 @@ class DrivesPage(Page):
         self.tree.addTopLevelItem(top)
         top.setExpanded(True)
         self._expand_largest()
+        if self.view.value() == "map":
+            self.space.show_analysis(a)
+
+    def _set_view(self, key: str, save: bool = True) -> None:
+        tree = key != "map"
+        self.views.setCurrentIndex(0 if tree else 1)
+        self.expand_btn.setVisible(tree)
+        self.collapse_btn.setVisible(tree)
+        a = getattr(self, "_analysis", None)
+        if not tree and a is not None:
+            self.space.show_analysis(a)
+        if save:
+            modes = dict(self.state.settings.extra.get("view_modes") or {})
+            modes["drives-result"] = key
+            self.state.settings.extra["view_modes"] = modes
+            try:
+                self.state.settings.save()
+            except OSError:
+                pass
 
     def _item(self, node: analyzer.Node, parent: QTreeWidgetItem | None, parent_size: int) -> QTreeWidgetItem:
         item = QTreeWidgetItem(parent) if parent is not None else QTreeWidgetItem()
@@ -503,14 +527,7 @@ class DrivesPage(Page):
             if os.path.splitdrive(node.path)[0].upper() == system_drive() and item.parent() is not None:
                 m.addAction("Move to another drive…", lambda: self.state.move(
                     ScanItem(node.path, None, scanner.ON_SYSTEM, size=node.size)))
-            m.addAction("Add to Folders list", lambda: (self.state.add_custom_path(node.path),
+            m.addAction("Add to Large folders", lambda: (self.state.add_custom_path(node.path),
                                                         self.state.start_scan(),
                                                         self.state.navigate.emit("scan")))
         m.exec(self.tree.viewport().mapToGlobal(pos))
-
-    def _to_space_map(self) -> None:
-        a = getattr(self, "_analysis", None)
-        if a is not None and a is not self.state.analysis:
-            self.state.analysis = a
-            self.state.analysis_done.emit(a)
-        self.state.navigate.emit("space")
