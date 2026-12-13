@@ -24,7 +24,7 @@ from .pages import AboutPage, CleanPage, HistoryPage, LinksPage, ScanPage, Setti
 from .pages2 import GamesPage, SystemPage
 from .pages3 import PrivacyPage, WatchdogPage
 from .state import AppState
-from .tools_page import HealthPage, ProjectsPage
+from .tools_page import HealthPage
 from .widgets import Toast, button, label
 from .winstyle import apply_title_bar
 
@@ -35,7 +35,6 @@ NAV_MAIN = [
     ("games", "Games", "cat-game-dev", GamesPage),
     ("system", "Windows & apps", "monitor", SystemPage),
     ("clean", "Clean up", "trash", CleanPage),
-    ("projects", "Projects", "code", ProjectsPage),
     ("health", "PC health", "activity", HealthPage),
     ("links", "Moved folders", "link", LinksPage),
     ("history", "History", "history", HistoryPage),
@@ -43,9 +42,9 @@ NAV_MAIN = [
     ("privacy", "Privacy", "fingerprint", PrivacyPage),
 ]
 # a section heading is drawn above these pages
-NAV_SECTIONS = {"drives": "Storage", "projects": "Maintenance", "watchdog": "Protection"}
+NAV_SECTIONS = {"drives": "Storage", "health": "Maintenance", "watchdog": "Protection"}
 # pages that were merged into others; old links and saved state still land somewhere sensible
-NAV_ALIASES = {"space": "drives", "tools": "health", "inspect": "projects"}
+NAV_ALIASES = {"space": "drives", "tools": "health", "inspect": "health", "projects": "health"}
 NAV_BOTTOM = [
     ("settings", "Settings", "settings", SettingsPage),
     ("about", "About", "info", AboutPage),

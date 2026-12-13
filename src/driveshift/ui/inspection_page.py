@@ -1,24 +1,23 @@
-"""App leftovers, project footprint and Safe Share panels, embedded in the System, Projects and Privacy pages."""
+"""App leftovers and Safe Share panels, embedded in the Windows & apps and Privacy pages."""
 
 from __future__ import annotations
 
 import os
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QMessageBox, QStackedWidget,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QMessageBox, QStackedWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ..core import inspection, safe_share
 from ..core.winapi import open_in_explorer
 from .pages import make_table
-from .widgets import Card, ElidedLabel, SearchField, Segmented, button, hbox, label
+from .widgets import Card, SearchField, Segmented, button, hbox, label
 
 
-_SCAN_TABS = {"leftovers": "Leftovers", "footprint": "Project footprint"}
+_SCAN_TABS = {"leftovers": "Leftovers"}
 _TABS = [*_SCAN_TABS.items(), ("share", "Safe Share")]
 _HELP = {
     "leftovers": "DriveShift checks Windows app registrations at launch and every 10 minutes. The first check saves a baseline.",
-    "footprint": "See where a project spends space across source, dependencies, assets, build output, and caches.",
 }
 
 
@@ -36,7 +35,7 @@ def _vertical(widget: QWidget) -> QVBoxLayout:
 
 
 class InspectPanel(QWidget):
-    """Leftovers, project footprint and Safe Share tools, embedded in the page they belong to.
+    """Leftovers and Safe Share tools, embedded in the page they belong to.
 
     ``kinds`` picks the tools to show; with more than one a small tab bar switches between them. ``page`` owns the
     signal connections, so they are dropped with the page when the theme rebuilds the window."""
@@ -83,35 +82,6 @@ class InspectPanel(QWidget):
         self.stack.addWidget(widget)
         return _vertical(widget)
 
-    def _folder_input(self, key: str, position: int, prompt: str):
-        initial = self.state.inspect_inputs.get((key, position), "")
-        value = ElidedLabel(initial or "Choose a folder", "secondary")
-        value.setAccessibleName(prompt)
-        choose = button("Browse", "folder", "ghost")
-        self.inputs[(key, position)] = value, choose
-
-        def select():
-            path = QFileDialog.getExistingDirectory(self, prompt, self.state.inspect_inputs.get((key, position), ""))
-            if not path:
-                return
-            path = os.path.normpath(path)
-            self.state.inspect_inputs[(key, position)] = path
-            value.setText(path)
-            value.setToolTip(path)
-            self.state.tool_results.pop(key, None)
-            self.state.tool_errors.pop(key, None)
-            self._refresh_scan(key)
-
-        choose.clicked.connect(select)
-        value.setToolTip(initial)
-        row = QHBoxLayout()
-        title = label(prompt, "label")
-        title.setMinimumWidth(88)
-        row.addWidget(title)
-        row.addWidget(value, 1)
-        row.addWidget(choose)
-        return row
-
     def _scan_pane(self, key: str):
         lay = self._pane(key)
         form = Card((16, 12, 16, 12), 8)
@@ -128,8 +98,6 @@ class InspectPanel(QWidget):
             self.auto_scan = button("Check now", "refresh", "primary")
             self.auto_scan.clicked.connect(self._check_leftovers)
             name.returnPressed.connect(lambda: self._run_scan("leftovers"))
-        else:
-            form.add(self._folder_input(key, 0, "Project folder"))
         if option is not None:
             option.setChecked(bool(self.state.inspect_inputs.get((key, 2), True)))
             option.toggled.connect(lambda checked: self.state.inspect_inputs.__setitem__((key, 2), checked))
@@ -184,16 +152,12 @@ class InspectPanel(QWidget):
         inputs = self.state.inspect_inputs
         value = inputs.get((key, 0), "")
         option = bool(inputs.get((key, 2), True))
-        if key == "leftovers":
-            if not value.strip():
-                self._check_leftovers()
-                return
-            self.state.inspect_inputs[("leftovers", "mode")] = "leftovers"
-            fn, args = inspection.uninstall_leftovers, (value, option)
-        else:
-            fn, args = inspection.project_footprint, (value,)
+        if not value.strip():
+            self._check_leftovers()
+            return
+        self.state.inspect_inputs[("leftovers", "mode")] = "leftovers"
         self.state.tool_results.pop(key, None)
-        self.state.run_tool(key, fn, *args, cancellable=True)
+        self.state.run_tool(key, inspection.uninstall_leftovers, value, option, cancellable=True)
 
     def _tool_changed(self, key: str):
         if key == "leftovers-auto":

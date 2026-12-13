@@ -1,4 +1,4 @@
-"""PC health (Windows checks, folder limits) and Projects (build output, space breakdown) pages."""
+"""PC health page: Windows checks and folder limits."""
 
 from __future__ import annotations
 
@@ -9,12 +9,9 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QInputDialog, QMessageBox, QVBoxLayout,
                                QWidget)
 
-from ..core import health, scanner, storage_tools
-from ..core.catalog import CatalogEntry
+from ..core import health
 from ..core.fsutil import human_size
-from ..core.winapi import open_in_explorer
 from .design import PageHero
-from .inspection_page import InspectPanel
 from .pages import Page
 from .sections import Entry, Section, TabSet
 from .widgets import (Card, ElidedLabel, StorageBar, button, clear_layout, divider, hbox, label)
@@ -335,89 +332,3 @@ class HealthPage(_CardTabs):
                     out.write(self._report())
             except OSError as exc:
                 QMessageBox.warning(self, "Could not export report", str(exc))
-
-
-class ProjectsPage(_CardTabs):
-    KEY = "projects"
-    TABS = [("projects", "Build output"), ("footprint", "Space breakdown")]
-
-    def __init__(self, state):
-        super().__init__(state, "Projects", "Find rebuildable build output and caches inside a code project, and see "
-                                            "where a project spends its space.",
-                         {"footprint": lambda page: InspectPanel(page, ["footprint"], min_height=560)})
-        self.hero = PageHero("code")
-        self.body.insertWidget(1, self.hero)
-        self._hero()
-
-    def _tool_changed(self, key):
-        super()._tool_changed(key)
-        if key == "projects":
-            self._hero()
-
-    def _hero(self) -> None:
-        result = self.state.tool_results.get("projects")
-        if self.state.tool_running("projects"):
-            self.hero.set_text("Scanning the project...", "", "info")
-            self.hero.set_chips([])
-            return
-        if not result:
-            self.hero.set_text("Choose a code project to inspect",
-                               "DriveShift recognises build output and caches of Node, Rust, .NET, Python, Java, "
-                               "Unreal, Unity and more. Nothing is deleted without asking.", "muted")
-            self.hero.set_chips([])
-            return
-        root, outputs = result
-        total = sum(o.size for o in outputs)
-        types = sorted({o.project_type for o in outputs})
-        biggest = max(outputs, key=lambda o: o.size, default=None)
-        self.hero.set_text(f"{human_size(total)} of rebuildable output" if total else "Nothing rebuildable found",
-                           root, "info" if total else "ok")
-        self.hero.set_chips([
-            ("folder", "Output folders", str(len(outputs)), "info" if outputs else "muted"),
-            ("trending-up", "Largest", f"{os.path.relpath(biggest.path, root)} · {human_size(biggest.size)}"
-             if biggest else "—", "warn" if biggest and biggest.size > 1024 ** 3 else "info"),
-            ("code", "Project types", ", ".join(types) or "—", "info" if types else "muted"),
-        ])
-
-    def _projects(self, card):
-        busy = self.state.tool_running("projects")
-        scan = button("Scanning…" if busy else "Choose project", "folder", "primary")
-        scan.clicked.connect(self._choose_project)
-        scan.setEnabled(not busy)
-        card.add(hbox(label("Rebuildable project folders", "section"), None, scan))
-        result = self.state.tool_results.get("projects")
-        if not result:
-            card.add(label("Choose a project root to preview the build output and caches DriveShift recognizes.",
-                           "secondary", wrap=True))
-            return
-        root, outputs = result
-        card.add(ElidedLabel(root, "secondary"))
-        if not outputs:
-            card.add(label("No supported project output found.", "secondary"))
-        for item in outputs:
-            inspect = button("Open", "external", "ghost")
-            inspect.clicked.connect(lambda _=False, p=item.path: open_in_explorer(p))
-            clean = button("Clean…", "trash")
-            clean.setEnabled(not busy and item.size > 0)
-            clean.clicked.connect(lambda _=False, r=root, output=item: self._clean_project(r, output))
-            card.add(divider())
-            name = os.path.relpath(item.path, root)
-            card.add(hbox(ElidedLabel(f"{name} · {item.project_type}", "strong"),
-                          label(human_size(item.size), "size"), inspect, clean))
-
-    def _choose_project(self):
-        root = QFileDialog.getExistingDirectory(self, "Choose a project root")
-        if root:
-            self._scan_project(root)
-
-    def _scan_project(self, root):
-        self.state.run_tool("projects", lambda p: (p, storage_tools.scan_project(p)), root)
-
-    def _clean_project(self, root, output):
-        title = f"{output.project_type} · {os.path.relpath(output.path, root)}"
-        entry = CatalogEntry(id="project-output", name=title, category="dev", paths=[output.path], clean_safe=True,
-                             clean_note="Rebuildable project output. The next build may take longer.",
-                             move=False, processes=list(output.processes))
-        self.state.clean([scanner.ScanItem(output.path, entry, scanner.classify(output.path)[0], size=output.size)],
-                         project_root=root)
-        self._scan_project(root)

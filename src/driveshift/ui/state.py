@@ -37,11 +37,9 @@ class Activity:
 # background tools started through run_tool(): title and the page that shows them
 TOOL_INFO = {
     "budgets": ("Checking folder limits", "health"),
-    "projects": ("Scanning project output", "projects"),
     "health": ("Running PC health checks", "health"),
     "leftovers": ("Looking for app leftovers", "system"),
     "leftovers-auto": ("Checking for app leftovers", "system"),
-    "footprint": ("Measuring project space", "projects"),
     "share-review": ("Reviewing files for safe sharing", "privacy"),
     "share-export": ("Exporting clean copies", "privacy"),
     "secrets": ("Scanning for secrets", "privacy"),
@@ -563,7 +561,7 @@ class AppState(QObject):
                 "entry_id": entry_id, "processes": entry.processes if entry else []}
         self._dialog("repair", spec, title_suffix=os.path.basename(source))
 
-    def clean(self, items: list[ScanItem], project_root: str = "") -> None:
+    def clean(self, items: list[ScanItem]) -> None:
         items = [i for i in items if i.entry and i.entry.clean_safe]
         if not items:
             return
@@ -572,9 +570,6 @@ class AppState(QObject):
             return
         jobs_ = [{"kind": "clean", "source": i.path, "processes": i.entry.processes, "admin": i.entry.admin,
                   "entry_id": i.entry.id, "label": i.name} for i in items]
-        if project_root:
-            for job in jobs_:
-                job["project_root"] = project_root
         spec = {"kind": "batch", "jobs": jobs_, "source": ", ".join(i.name for i in items)}
         total = sum(i.size for i in items)
         self._dialog("clean", spec, size=total, title_suffix=human_size(total), skip_review=True)

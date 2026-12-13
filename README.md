@@ -62,7 +62,6 @@ Each sidebar page, in order:
 | **Windows & apps** | Three tabs. **Hidden system space**: Recycle Bin, hibernation and page files, `Windows.old`, crash dumps, Delivery Optimization, WinSxS, reserved storage, driver store, search index, restore points, each with the gentlest fix (the Windows setting that manages it, Windows' own tool such as DISM or powercfg, or a checked clean job). **Heavy app data**: AppData folders no catalog entry knows about. **App leftovers**: files and startup entries left by uninstalled apps. |
 | **Clean up** | Empties caches that programs rebuild by themselves. This is never a default action: you get a warning and must tick a confirmation box. |
 | *Maintenance* | |
-| **Projects** | **Build output**: rebuildable `node_modules`, `target`, `build`, … inside a project, with clean. **Space breakdown**: source vs dependencies vs assets vs build output vs caches. |
 | **PC health** | **Windows health**: summary tiles for drives, memory, battery and crashes, then drive S.M.A.R.T. status, battery wear, programs that crashed in the last 7 days (grouped), and a PATH check, plus a redacted report export. Runs automatically the first time you open it. **Folder limits**: size limits per folder with tray alerts. |
 | **Moved folders** | Checks every relocation and repairs missing links, recreated folders (merged back), wrong targets and dangling links. It can also search any folder for broken links. |
 | **History** | Every operation, with undo for moves. |
@@ -229,8 +228,8 @@ DriveShift/
 │  │  ├─ snapshots.py       growth tracking between scans
 │  │  ├─ games.py           launcher libraries and hidden per-game data
 │  │  ├─ insights.py        hidden system space and the safe action for each
-│  │  ├─ storage_tools.py   folder budgets, rebuildable project output
-│  │  ├─ inspection.py      project footprint breakdowns
+│  │  ├─ storage_tools.py   folder budgets (size limits for watched folders)
+│  │  ├─ inspection.py      leftover evidence for removed apps
 │  │  ├─ app_leftovers.py   uninstalled-app leftovers (registration inventory diff)
 │  │  ├─ safe_share.py      metadata inspection and clean ZIP export
 │  │  ├─ health.py          read-only Windows health and redacted report
@@ -263,8 +262,8 @@ DriveShift/
 │  │  ├─ pages3.py          Security (watchdog), Privacy
 │  │  ├─ drives_page.py     Drives: drive tiles + deep scan (folder tree / space map views)
 │  │  ├─ sections.py        TabSet, Section and Entry: tabs and list/grid views shared by several pages
-│  │  ├─ tools_page.py      PC health (checks, folder limits), Projects
-│  │  ├─ inspection_page.py Leftovers, project space and Safe Share panels
+│  │  ├─ tools_page.py      PC health (checks, folder limits)
+│  │  ├─ inspection_page.py Leftovers and Safe Share panels
 │  │  ├─ dialogs.py         OperationDialog (review → run → result), clean confirmation
 │  │  ├─ treemap.py         squarified treemap widget
 │  │  ├─ widgets.py         Card, StorageBar, Segmented, ElidedLabel, Callout, EmptyState, Toast, helpers
@@ -339,7 +338,7 @@ Drive scan results (Drives) are kept only in memory for the current session.
 | `test_core.py` | Safety rules, links, move/restore/clean round trips, fsutil |
 | `test_catalog.py` | Catalog loading, schema, path expansion |
 | `test_analysis.py` | Analyzer tree, folding, cold folders, file types |
-| `test_inspection.py` | Project footprint, leftovers, Safe Share |
+| `test_inspection.py` | Leftovers, Safe Share |
 | `test_watchdog_privacy.py` | Watchdog and privacy parsers |
 | `test_fixes_and_features.py`, `test_roadmap_features.py` | Regression tests for later features |
 
