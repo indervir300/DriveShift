@@ -10,15 +10,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from PySide6.QtCore import QObject, QRect, Qt, Signal
+from PySide6.QtCore import QObject, QRect, QSize, Qt, Signal
 from PySide6.QtGui import QPainter, QPixmap
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from ..core import watchdog
 from . import theme
+from .design import badge_icon
 from .file_icon import read_file_icon
 from .icons import IconLabel, pixmap
-from .widgets import (Card, ElidedLabel, Segmented, StatusText, TileGrid, ViewToggle, clear_layout, divider, hbox,
+from .widgets import (Card, Dot, ElidedLabel, Segmented, StatusText, TileGrid, ViewToggle, clear_layout, divider, hbox,
                       label, vbox)
 
 
@@ -151,46 +152,109 @@ def entry_row(e: Entry) -> QFrame:
     return row
 
 
+class ClampLabel(QLabel):
+    """Wrapped text cut to *lines* lines with an ellipsis; the full text is in the tooltip."""
+
+    def __init__(self, text: str, role: str = "caption", lines: int = 2):
+        super().__init__()
+        self.setProperty("role", role)
+        self._full, self._lines = text, lines
+        self.setToolTip(text)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.setMinimumWidth(40)
+
+    def sizeHint(self):  # noqa: N802
+        return QSize(200, self.fontMetrics().lineSpacing() * self._lines)
+
+    def minimumSizeHint(self):  # noqa: N802
+        return QSize(40, self.fontMetrics().lineSpacing() * self._lines)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        fm, width = self.fontMetrics(), max(20, self.width())
+        words, out, line = self._full.split(), [], ""
+        while words and len(out) < self._lines - 1:
+            trial = f"{line} {words[0]}".strip()
+            if fm.horizontalAdvance(trial) <= width or not line:
+                line = trial
+                words.pop(0)
+            else:
+                out.append(line)
+                line = ""
+        rest = " ".join([line, *words]).strip() if len(out) == self._lines - 1 else line
+        out.append(fm.elidedText(rest, Qt.ElideRight, width))
+        self.setText("\n".join(o for o in out if o))
+
+
+def _pill(text: str, state: str) -> QWidget:
+    """A status as a small tinted capsule with a dot."""
+    color = theme.state_color(state)
+    box = QFrame()
+    box.setObjectName("StatusPill")
+    box.setStyleSheet(f"QFrame#StatusPill {{ background: {theme.rgba(color, 0.12)}; border: 1px solid "
+                      f"{theme.rgba(color, 0.30)}; border-radius: 11px; }}")
+    box.setFixedHeight(22)
+    lay = QHBoxLayout(box)
+    lay.setContentsMargins(8, 0, 10, 0)
+    lay.setSpacing(6)
+    lay.addWidget(Dot(color, 6), 0, Qt.AlignVCenter)
+    t = label(text)
+    t.setStyleSheet(f"color: {color}; font-size: 11px; font-weight: 600; background: transparent;")
+    lay.addWidget(t)
+    return box
+
+
 def entry_tile(e: Entry) -> QFrame:
+    """Grid card: tinted icon with title and subtitle, a two-line description, the figure with its status,
+    and the actions in a footer."""
     tile = QFrame()
     tile.setObjectName("InfoTile")
     lay = QVBoxLayout(tile)
-    lay.setContentsMargins(16, 14, 14, 12)
-    lay.setSpacing(6)
-    top = hbox(_glyph(e, True), None, spacing=8)
-    if e.badge is not None:
-        top.addWidget(e.badge, 0, Qt.AlignTop)
-    elif e.status:
-        top.addWidget(StatusText(*e.status), 0, Qt.AlignTop)
-    lay.addLayout(top)
-    lay.addSpacing(2)
+    lay.setContentsMargins(16, 16, 16, 14)
+    lay.setSpacing(10)
+    pal = theme.current()
+    state = e.status[1] if e.status else ""
+    if e.app_path is not None:
+        glyph = AppIcon(e.app_path, e.icon, 40)
+    else:
+        color = e.icon_color or (theme.state_color(state) if state and state != "muted" else pal.text2)
+        glyph = badge_icon(e.icon, color, 40)
     title = ElidedLabel(e.title, "strong", Qt.ElideRight)
     title.setToolTip(e.title)
-    lay.addWidget(title)
-    if e.badge is not None and e.status:
-        lay.addWidget(StatusText(*e.status))
+    head = vbox(title, spacing=2)
     if e.sub:
-        lay.addWidget(ElidedLabel(e.sub, "caption"))
+        head.addWidget(ElidedLabel(e.sub, "caption"))
+    top = hbox(glyph, spacing=12)
+    top.addLayout(head, 1)
+    if e.badge is not None:
+        top.addWidget(e.badge, 0, Qt.AlignTop)
+    lay.addLayout(top)
     if e.desc:
-        d = label(e.desc, "caption", wrap=True)
-        d.setToolTip(e.desc)
-        lay.addWidget(d)
+        lay.addWidget(ClampLabel(e.desc, "caption", 2))
     if r := reasons_widget(e.reasons, limit=2):
         lay.addWidget(r)
     lay.addStretch(1)
+    figure = hbox(spacing=8)
     if e.value:
         v = ElidedLabel(e.value, "metric", Qt.ElideRight)
         v.setToolTip(e.value_tip or e.value)
-        lay.addWidget(v)
-    bottom = hbox(spacing=6)
-    bottom.addStretch(1)
-    for w in e.right:
-        if isinstance(w, QWidget):
-            bottom.addWidget(w)
-        else:
-            bottom.addLayout(w)
-    if bottom.count() > 1:
+        figure.addWidget(v, 1)
+    else:
+        figure.addStretch(1)
+    if e.status:
+        figure.addWidget(_pill(*e.status), 0, Qt.AlignVCenter)
+    if e.value or e.status:
+        lay.addLayout(figure)
+    actions = [w for w in e.right]
+    if actions:
         lay.addWidget(divider())
+        bottom = hbox(spacing=6)
+        bottom.addStretch(1)
+        for w in actions:
+            if isinstance(w, QWidget):
+                bottom.addWidget(w)
+            else:
+                bottom.addLayout(w)
         lay.addLayout(bottom)
     return tile
 

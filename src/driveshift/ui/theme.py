@@ -235,8 +235,8 @@ QFrame#Tile {{ background: {p.surface}; border: 1px solid {p.border}; border-rad
 QFrame#Tile:hover {{ border-color: {p.border_strong}; background: {p.hover}; }}
 QFrame#Tile[selected="true"] {{ background: {p.active}; border: 1px solid {p.accent}; }}
 QFrame#Tile QLabel {{ background: transparent; }}
-QFrame#InfoTile {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 10px; }}
-QFrame#InfoTile:hover {{ border-color: {p.border_strong}; }}
+QFrame#InfoTile {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 12px; }}
+QFrame#InfoTile:hover {{ border-color: {p.border_strong}; background: {p.hover}; }}
 QFrame#InfoTile QLabel {{ background: transparent; }}
 QLabel[role="metric"] {{ font-size: 20px; font-weight: 600; }}
 QPushButton#GameTile {{ background: {p.base}; border: 1px solid {p.border}; border-radius: 10px; text-align: left;
